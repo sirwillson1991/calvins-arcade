@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>A Thousand Balloons</title>
+<meta name="claude:search" content="A cheerful balloon-popping game for young kids. Colorful vector balloons float up across a sunny sky with clouds and hills; tap or click them to pop them with confetti and a pop sound. Pick a level from 50 up to a million pops, with golden bonus balloons worth extra. Similar to classic balloon pop or bubble pop tapping games.">
+<link href="../fonts/fonts.css" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+<style>
+#snd,#home{position:fixed;top:max(14px,env(safe-area-inset-top));width:52px;height:52px;border-radius:14px;border:2px solid var(--mag);background:rgba(11,6,36,.82);box-shadow:0 0 12px rgba(255,59,212,.5);display:grid;place-items:center;cursor:pointer;color:var(--text);padding:0;z-index:5}
+#snd{right:max(14px,env(safe-area-inset-right))}#home{left:max(14px,env(safe-area-inset-left))}
+#home[hidden],#hud[hidden]{display:none}
+.lv b{font-size:clamp(13px,3.6vw,18px)}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud"><div class="pill"><div id="num">0<small id="goal"> / 1,000</small></div><div class="bar"><i id="bar"></i></div></div></div>
+<button id="snd" aria-label="Sound on" title="Sound"></button>
+<button id="home" aria-label="Pick a level" title="Levels" hidden><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 2.5 11.2h2.8V21h5v-6h3.4v6h5v-9.8h2.8z"/></svg></button>
+<div id="banner"></div>
+
+<div class="ov" id="start">
+  <div class="card">
+    <svg viewBox="0 0 150 120" aria-hidden="true">
+      <path d="M75 70 Q70 95 78 118" stroke="#8a93b5" stroke-width="2" fill="none"/>
+      <path d="M40 66 Q48 92 72 116" stroke="#8a93b5" stroke-width="2" fill="none"/>
+      <path d="M112 64 Q100 92 80 116" stroke="#8a93b5" stroke-width="2" fill="none"/>
+      <ellipse cx="38" cy="40" rx="25" ry="29" fill="#00e5ff"/><ellipse cx="30" cy="28" rx="6" ry="11" fill="#fff" opacity=".55" transform="rotate(25 30 28)"/>
+      <ellipse cx="112" cy="38" rx="25" ry="29" fill="#ffe600"/><ellipse cx="104" cy="26" rx="6" ry="11" fill="#fff" opacity=".55" transform="rotate(25 104 26)"/>
+      <ellipse cx="75" cy="36" rx="28" ry="33" fill="#ff2d75"/><ellipse cx="66" cy="22" rx="7" ry="12" fill="#fff" opacity=".55" transform="rotate(25 66 22)"/>
+    </svg>
+    <h1>A Thousand Balloons</h1>
+    <p>How many balloons will you pop?</p>
+    <div class="lv" id="levels"></div>
+    <button class="link" id="over" hidden>Clear saved progress</button>
+    <button class="link" id="toarc">Back to the arcade</button>
+  </div>
+</div>
+
+<div class="ov" id="end" hidden>
+  <div class="card">
+    <svg viewBox="0 0 150 120" aria-hidden="true">
+      
+      <polygon points="75,8 89,40 124,43 97,65 106,100 75,81 44,100 53,65 26,43 61,40" fill="#ffe600" stroke="#f0a500" stroke-width="4" stroke-linejoin="round"/>
+      <ellipse cx="62" cy="38" rx="6" ry="10" fill="#fff" opacity=".6" transform="rotate(25 62 38)"/>
+    </svg>
+    <h1>You did it!</h1>
+    <p id="endtxt">1,000 balloons popped. Amazing!</p>
+    <button class="btn" id="again">Play again</button>
+    <button class="link" id="pickagain">Pick another level</button>
+  </div>
+</div>
+
+<script>
+{
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+const KEY = 'thousand-balloons-count';
+const LEVELS = [
+  {n:50, tag:'Quick', c:'#2bff88', d:'#22a06f'},
+  {n:100, tag:'Easy', c:'#00e5ff', d:'#1890c4'},
+  {n:500, tag:'Big', c:'#a24bff', d:'#7140b3'},
+  {n:1000, tag:'The classic', c:'#ff2d75', d:'#c9304e'},
+  {n:100000, tag:'Whoa!', c:'#ff8a1f', d:'#cc6624'},
+  {n:1000000, tag:'Good luck!', c:'#f0a500', d:'#b77d00', name:'A million'}
+];
+let GOAL = 1000;
+const lvKey = n => n === 1000 ? KEY : KEY + '-' + n;
+const saved = n => { try { return clamp(parseInt(localStorage.getItem(lvKey(n))) || 0, 0, n - 1); } catch (e) { return 0; } };
+const save = () => { try { localStorage.setItem(lvKey(GOAL), count >= GOAL ? 0 : count); } catch (e) {} };
+const goldVal = () => Math.max(10, GOAL/1000);
+const COLORS = ['#ff2d75','#ff8a1f','#ffe600','#2bff88','#00e5ff','#3d6bff','#a24bff','#ff3bd4'];
+const GOLD = '#ffc531';
+const rand = (a,b) => a + Math.random()*(b-a);
+const pick = a => a[Math.random()*a.length|0];
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
+const mix = (a,b,t) => { const A = hex(a), B = hex(b); return 'rgb(' + A.map((v,i) => Math.round(v+(B[i]-v)*t)).join(',') + ')'; };
+const PAL = {};
+for (const c of [...COLORS, GOLD]) PAL[c] = {light: mix(c,'#ffffff',.5), dark: mix(c,'#150a36',.28)};
+const fmt = n => n.toLocaleString('en-US');
+
+let W, H, S, DPR, hills = [], clouds = [];
+const stars = []; for (let i = 0; i < 90; i++) stars.push({x: Math.random(), y: Math.random()*.7, z: 1 + Math.random()*1.2, tw: Math.random()*6});
+const mtn = []; for (let i = 0; i <= 16; i++) mtn.push(i % 2 ? .35 + Math.random()*.65 : .05 + Math.random()*.25);
+let balloons = [], parts = [], rings = [], texts = [];
+let count = 0, state = 'menu', time = 0, fwTimer = 0, muted = false;
+
+try { muted = localStorage.getItem(KEY + '-mute') === '1'; } catch (e) {}
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight; S = Math.min(W, H);
+  cv.width = W*DPR; cv.height = H*DPR;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  const hh = clamp(H*.11, 50, 110);
+  hills = [
+    {c:'#a6e3b4', base:H-hh*.9, amp:hh*.45, k:rand(1.2,1.8), ph:rand(0,6)},
+    {c:'#62c487', base:H-hh*.35, amp:hh*.4, k:rand(1.6,2.4), ph:rand(0,6)}
+  ];
+  if (!clouds.length) for (let i = 0; i < 6; i++) clouds.push({x:rand(0,1), y:rand(.08,.55), s:rand(.6,1.3), v:rand(.006,.016)});
+}
+addEventListener('resize', resize);
+resize();
+
+const targetCount = () => {
+  const base = clamp(Math.round(W*H/80000), 5, 10);
+  return base + Math.round(count/GOAL*7);
+};
+
+function spawn(initial) {
+  const gold = state === 'play' && count > 5 && Math.random() < 1/30;
+  const r = clamp(S*.068, 30, 60) * rand(.85, 1.2);
+  let best = null, bestD = -1;
+  for (let i = 0; i < 8; i++) {
+    const x = rand(r + 6, W - r - 6);
+    let d = 1e9;
+    for (const b of balloons) if (b.y > H*.45) d = Math.min(d, Math.abs(b.x0 - x));
+    if (d > bestD) { bestD = d; best = x; }
+  }
+  const c = gold ? GOLD : pick(COLORS);
+  balloons.push({
+    x0:best, x:best, y: initial ? rand(H*.25, H*1.3) : H + r*1.5 + rand(0, H*.3),
+    r, c, gold, pal:PAL[c], vy:S*rand(.08,.14), amp:rand(8,24), f:rand(.6,1.2),
+    ph:rand(0,6.28), rot:0, t:rand(0,10)
+  });
+  balloons.sort((a,b) => a.r - b.r);
+}
+
+/* ---------- sound ---------- */
+let ac = null, master = null, noise = null;
+function initAudio() {
+  if (ac) { if (ac.state === 'suspended') ac.resume().catch(()=>{}); return; }
+  try {
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    master = ac.createGain(); master.gain.value = .6; master.connect(ac.destination);
+    noise = ac.createBuffer(1, ac.sampleRate*.2|0, ac.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random()*2-1) * Math.pow(1 - i/d.length, 4);
+  } catch (e) { ac = null; }
+}
+function popSound(p) {
+  if (!ac || muted) return;
+  const t = ac.currentTime;
+  const n = ac.createBufferSource(); n.buffer = noise;
+  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1500*p; bp.Q.value = .8;
+  const g = ac.createGain(); g.gain.setValueAtTime(1, t); g.gain.exponentialRampToValueAtTime(.001, t+.13);
+  n.connect(bp); bp.connect(g); g.connect(master); n.start(t); n.stop(t+.2);
+  const o = ac.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(560*p, t); o.frequency.exponentialRampToValueAtTime(130*p, t+.09);
+  const g2 = ac.createGain(); g2.gain.setValueAtTime(.45, t); g2.gain.exponentialRampToValueAtTime(.001, t+.12);
+  o.connect(g2); g2.connect(master); o.start(t); o.stop(t+.13);
+}
+function tones(fs, step, vol = .22, dur = .4, type = 'triangle') {
+  if (!ac || muted) return;
+  fs.forEach((f,i) => {
+    const t = ac.currentTime + i*step;
+    const o = ac.createOscillator(); o.type = type; o.frequency.value = f;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(vol, t+.015); g.gain.exponentialRampToValueAtTime(.0001, t+dur);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+dur+.05);
+  });
+}
+
+/* ---------- effects ---------- */
+function burst(x, y, col, n, speed, grav) {
+  if (parts.length > 700) n = Math.min(n, 8);
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, 6.283), sp = S*speed*rand(.35, 1);
+    parts.push({x, y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp - S*.25, g:S*grav, age:0, life:rand(.9,1.6),
+      w:rand(5,9), h:rand(8,13), rot:rand(0,6), vr:rand(-9,9), c: Math.random() < .45 ? col : pick(COLORS), round: Math.random() < .3});
+  }
+}
+function shards(b) {
+  for (let i = 0; i < 8; i++) {
+    const a = i/8*6.283 + rand(-.2,.2), sp = S*rand(.9,1.5);
+    parts.push({x:b.x + Math.cos(a)*b.r*.5, y:b.y + Math.sin(a)*b.r*.5, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp, g:S*1.5, age:0, life:.35,
+      w:b.r*.35, h:b.r*.16, rot:a, vr:rand(-12,12), c:b.c, shard:true});
+  }
+}
+function banner(txt) {
+  const el = $('banner'); el.textContent = txt;
+  el.classList.remove('go'); void el.offsetWidth; el.classList.add('go');
+}
+
+/* ---------- hud ---------- */
+function hud() {
+  $('num').firstChild.nodeValue = fmt(count);
+  $('goal').textContent = ' / ' + fmt(GOAL);
+  $('bar').style.width = (count/GOAL*100) + '%';
+}
+function sndIcon() {
+  $('snd').innerHTML = muted
+    ? '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M17 9l5 6M22 9l-5 6"/></svg>'
+    : '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>';
+  $('snd').setAttribute('aria-label', muted ? 'Sound off' : 'Sound on');
+}
+
+/* ---------- popping ---------- */
+function popBalloon(b) {
+  balloons.splice(balloons.indexOf(b), 1);
+  const val = b.gold ? goldVal() : 1;
+  const before = count;
+  count = Math.min(GOAL, count + val);
+  save();
+  shards(b);
+  burst(b.x, b.y, b.c, b.gold ? 46 : 22, b.gold ? 1.3 : 1, 1.1);
+  rings.push({x:b.x, y:b.y, r:b.r*.5, max:b.r*(b.gold ? 2.6 : 1.8), age:0, c:b.gold ? '#ffffff' : b.pal.light});
+  texts.push({x:b.x, y:b.y - b.r*.2, txt:'+' + fmt(val), gold:b.gold, age:0});
+  popSound(clamp(52/b.r, .75, 1.4) * rand(.92, 1.08));
+  if (b.gold) tones([784, 988, 1175, 1568], .07, .18, .35);
+  hud();
+  if (count >= GOAL) return win();
+  const step = GOAL/10, m = Math.floor(count/step);
+  if (m > Math.floor(before/step)) {
+    const n = m*step;
+    banner(m === 5 ? 'Halfway there!' : m === 9 ? 'Almost there!' : fmt(n) + '!');
+    tones([523, 659, 784, 1047], .09, .2, .45);
+    for (let i = 0; i < 3; i++) burst(rand(W*.2, W*.8), rand(H*.25, H*.5), pick(COLORS), 30, 1.2, .9);
+  }
+}
+
+function win() {
+  state = 'won'; fwTimer = 0;
+  for (const b of balloons) b.vy *= 3.5;
+  banner(fmt(GOAL) + '!');
+  tones([523, 659, 784, 1047, 784, 1047, 1319], .12, .24, .5);
+  setTimeout(() => tones([523, 659, 784, 1047], 0, .14, 1.4, 'sine'), 900);
+  setTimeout(() => { $('end').hidden = false; $('again').focus(); }, 2100);
+  $('home').hidden = true;
+}
+
+function start(n, fresh) {
+  initAudio();
+  GOAL = n;
+  count = fresh ? 0 : saved(n);
+  if (state === 'won') balloons = [];
+  save(); hud();
+  state = 'play';
+  $('start').hidden = true; $('end').hidden = true; $('home').hidden = false; $('hud').hidden = false;
+  $('endtxt').textContent = fmt(GOAL) + ' balloons popped. Amazing!';
+}
+function menu() {
+  state = 'menu';
+  $('home').hidden = true; $('end').hidden = true; $('start').hidden = false; $('hud').hidden = true;
+  let any = false;
+  $('levels').innerHTML = LEVELS.map((l, i) => {
+    const p = saved(l.n); if (p) any = true;
+    return '<button data-i="' + i + '" style="--c:' + l.c + '"><b>' + (l.name || fmt(l.n)) + '</b><span>' + (p ? fmt(p) + ' popped' : l.tag) + '</span></button>';
+  }).join('');
+  $('over').hidden = !any;
+}
+
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  initAudio();
+  if (state !== 'play') return;
+  const x = e.clientX, y = e.clientY;
+  for (let i = balloons.length - 1; i >= 0; i--) {
+    const b = balloons[i];
+    const dx = (x - b.x)/(b.r*1.2), dy = (y - b.y)/(b.r*1.35);
+    if (dx*dx + dy*dy <= 1) { popBalloon(b); return; }
+  }
+  rings.push({x, y, r:4, max:22, age:0, c:'#ffffff'});
+});
+
+$('levels').onclick = e => { const bt = e.target.closest('button'); if (bt) start(LEVELS[bt.dataset.i].n, false); };
+$('over').onclick = () => { for (const l of LEVELS) try { localStorage.removeItem(lvKey(l.n)); } catch (e) {} menu(); };
+$('toarc').onclick = () => {
+  try { if (window.parent !== window) { window.parent.postMessage({arcade: 'home'}, '*'); return; } } catch (e) {}
+  location.href = '../index.html';
+};
+$('again').onclick = () => start(GOAL, true);
+$('pickagain').onclick = () => { balloons = []; menu(); };
+$('home').onclick = () => { save(); menu(); };
+$('snd').onclick = () => {
+  muted = !muted; initAudio(); sndIcon();
+  try { localStorage.setItem(KEY + '-mute', muted ? '1' : '0'); } catch (e) {}
+};
+
+menu(); hud(); sndIcon();
+
+/* ---------- drawing ---------- */
+function balloonPath(w, h) {
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  ctx.bezierCurveTo(-w*.55, h*.78, -w, h*.3, -w, -h*.12);
+  ctx.bezierCurveTo(-w, -h*.72, -w*.56, -h, 0, -h);
+  ctx.bezierCurveTo(w*.56, -h, w, -h*.72, w, -h*.12);
+  ctx.bezierCurveTo(w, h*.3, w*.55, h*.78, 0, h);
+}
+function star(x, y, r, a) {
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const rr = i % 2 ? r*.28 : r, an = a + i*Math.PI/4;
+    ctx.lineTo(x + Math.cos(an)*rr, y + Math.sin(an)*rr);
+  }
+  ctx.closePath(); ctx.fill();
+}
+function drawBalloon(b) {
+  const w = b.r, h = b.r*1.15;
+  ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot);
+  const L = h*1.8, s = Math.sin(b.t*2.2 + b.ph)*w*.28;
+  ctx.beginPath(); ctx.moveTo(0, h + w*.12);
+  ctx.bezierCurveTo(s, h + L*.33, -s, h + L*.66, s*.5, h + L);
+  ctx.strokeStyle = 'rgba(55,65,105,.45)'; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, h - 3); ctx.lineTo(-w*.14, h + w*.15); ctx.quadraticCurveTo(0, h + w*.09, w*.14, h + w*.15); ctx.closePath();
+  ctx.fillStyle = b.pal.dark; ctx.fill();
+  balloonPath(w, h);
+  const g = ctx.createRadialGradient(-w*.35, -h*.42, w*.08, -w*.05, 0, w*1.3);
+  g.addColorStop(0, b.pal.light); g.addColorStop(.42, b.c); g.addColorStop(1, b.pal.dark);
+  ctx.fillStyle = g; ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.55)';
+  ctx.beginPath(); ctx.ellipse(-w*.45, -h*.36, w*.14, h*.3, .45, 0, 6.283); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.75)';
+  ctx.beginPath(); ctx.arc(-w*.16, -h*.74, w*.065, 0, 6.283); ctx.fill();
+  if (b.gold) {
+    ctx.fillStyle = '#fff';
+    for (let i = 0; i < 3; i++) {
+      const a = time*1.3 + i*2.094, tw = .6 + .4*Math.sin(time*6 + i*2);
+      star(Math.cos(a)*w*1.25, Math.sin(a)*h*1.15, w*.22*tw, time);
+    }
+    star(w*.28, -h*.15, w*.2, 0);
+  }
+  ctx.restore();
+}
+function drawCloud(x, y, s) {
+  const u = clamp(S*.065, 28, 54)*s;
+  const puffs = [[0,0,1],[.9,-.35,.85],[1.75,0,.9],[.85,.2,.9],[-.75,.15,.7],[2.5,.2,.6]];
+  for (const [col, off] of [['rgba(190,222,250,.9)', u*.12], ['#ffffff', 0]]) {
+    ctx.fillStyle = col; ctx.beginPath();
+    for (const [px, py, pr] of puffs) { ctx.moveTo(x + px*u + pr*u, y + py*u + off); ctx.arc(x + px*u, y + py*u + off, pr*u, 0, 6.283); }
+    ctx.fill();
+  }
+}
+function drawHill(hl) {
+  ctx.fillStyle = hl.c; ctx.beginPath(); ctx.moveTo(0, H);
+  for (let x = 0; x <= W + 20; x += 20) ctx.lineTo(x, hl.base - Math.sin(x/W*hl.k*Math.PI + hl.ph)*hl.amp*.5 - hl.amp*.5);
+  ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
+}
+
+function frame(dt) {
+  time += dt;
+  // neon night sky
+  const hz = H*.82;
+  const sky = ctx.createLinearGradient(0, 0, 0, hz);
+  sky.addColorStop(0, '#07031c'); sky.addColorStop(.6, '#1d0a4a'); sky.addColorStop(1, '#5a1470');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  for (const st of stars) { ctx.globalAlpha = .3 + .7*Math.abs(Math.sin(time*1.2 + st.tw)); ctx.fillStyle = '#fff'; ctx.fillRect(st.x*W, st.y*hz, st.z, st.z); }
+  ctx.globalAlpha = 1;
+  const sr = clamp(S*.17, 60, 150), sx = W*.5, sy = hz - sr*.45;
+  const hg = ctx.createRadialGradient(sx, sy, sr*.8, sx, sy, sr*2.2);
+  hg.addColorStop(0, 'rgba(255,60,180,.35)'); hg.addColorStop(1, 'rgba(255,60,180,0)');
+  ctx.fillStyle = hg; ctx.fillRect(sx - sr*2.2, sy - sr*2.2, sr*4.4, sr*4.4);
+  ctx.save(); ctx.beginPath(); ctx.arc(sx, sy, sr, 0, 6.283); ctx.clip();
+  const sg = ctx.createLinearGradient(0, sy - sr, 0, sy + sr);
+  sg.addColorStop(0, '#ffe600'); sg.addColorStop(.55, '#ff8a1f'); sg.addColorStop(1, '#ff2d95');
+  ctx.fillStyle = sg; ctx.fillRect(sx - sr, sy - sr, sr*2, sr*2);
+  ctx.fillStyle = '#3a0f5e'; for (let i = 0; i < 6; i++) ctx.fillRect(sx - sr, sy + sr*(.05 + i*.17), sr*2, 2 + i*2.2);
+  ctx.restore();
+  ctx.beginPath(); ctx.moveTo(0, hz); mtn.forEach((v, k) => ctx.lineTo(k/16*W, hz - v*clamp(H*.12, 50, 120))); ctx.lineTo(W, hz); ctx.closePath();
+  ctx.fillStyle = '#1a0838'; ctx.fill(); ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 10; ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 2; ctx.stroke(); ctx.shadowBlur = 0;
+
+  // balloons
+  const target = state === 'won' ? 0 : targetCount();
+  if (time < .1) while (balloons.length < target) spawn(true);
+  else if (balloons.length < target) spawn(false);
+  const speedUp = 1 + count/GOAL*.35;
+  for (let i = balloons.length - 1; i >= 0; i--) {
+    const b = balloons[i];
+    b.t += dt;
+    b.y -= b.vy*speedUp*dt;
+    b.x = b.x0 + Math.sin(b.t*b.f + b.ph)*b.amp;
+    b.rot = Math.cos(b.t*b.f + b.ph)*.07;
+    if (b.y + b.r*3.4 < 0) balloons.splice(i, 1);
+  }
+  for (const b of balloons) drawBalloon(b);
+  // grid floor in front
+  { const y0 = hz, depth = H - y0;
+    ctx.fillStyle = '#12052e'; ctx.fillRect(0, y0, W, depth);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, y0, W, depth); ctx.clip(); ctx.strokeStyle = '#ff3bd4'; ctx.lineWidth = 1.5;
+    const ph = (time*.5) % 1;
+    for (let i = 0; i < 10; i++) { const k = (i + ph)/10, y = y0 + depth*k*k; ctx.globalAlpha = .2 + .6*k; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    ctx.globalAlpha = .55; for (let i = -12; i <= 12; i++) { ctx.beginPath(); ctx.moveTo(W/2 + i*W*.04, y0); ctx.lineTo(W/2 + i*W*.32, H + depth*.2); ctx.stroke(); }
+    ctx.restore(); ctx.globalAlpha = 1;
+    ctx.shadowColor = '#ff3bd4'; ctx.shadowBlur = 14; ctx.fillStyle = '#ff3bd4'; ctx.fillRect(0, y0 - 1, W, 3); ctx.shadowBlur = 0; }
+
+  // rings
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const r = rings[i]; r.age += dt;
+    const k = r.age/.35; if (k >= 1) { rings.splice(i, 1); continue; }
+    ctx.strokeStyle = r.c; ctx.globalAlpha = 1 - k; ctx.lineWidth = 4*(1 - k) + 1;
+    ctx.beginPath(); ctx.arc(r.x, r.y, r.r + (r.max - r.r)*(1 - (1 - k)**3), 0, 6.283); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  // confetti + shards
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]; p.age += dt;
+    if (p.age > p.life || p.y > H + 30) { parts.splice(i, 1); continue; }
+    const drag = p.shard ? .9 : .975;
+    p.vx *= drag; p.vy = p.vy*drag + p.g*dt;
+    p.x += p.vx*dt + (p.shard ? 0 : Math.sin(p.age*7 + p.rot)*.6); p.y += p.vy*dt; p.rot += p.vr*dt;
+    ctx.globalAlpha = clamp((p.life - p.age)/.3, 0, 1);
+    ctx.fillStyle = p.c;
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+    if (p.shard) { ctx.beginPath(); ctx.ellipse(0, 0, p.w, p.h, 0, 0, Math.PI); ctx.fill(); }
+    else if (p.round) { ctx.beginPath(); ctx.arc(0, 0, p.w*.55, 0, 6.283); ctx.fill(); }
+    else { ctx.scale(1, Math.cos(p.age*9 + p.rot)); ctx.fillRect(-p.w/2, -p.h/2, p.w, p.h); }
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+  // +1 texts
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  for (let i = texts.length - 1; i >= 0; i--) {
+    const t = texts[i]; t.age += dt;
+    if (t.age > .9) { texts.splice(i, 1); continue; }
+    const sz = (t.gold ? 46 : 30) * (t.age < .12 ? .6 + t.age/.12*.4 : 1);
+    ctx.font = '700 ' + sz + 'px "Chakra Petch", "Trebuchet MS", sans-serif';
+    ctx.globalAlpha = clamp((.9 - t.age)/.3, 0, 1);
+    const y = t.y - t.age*60;
+    ctx.lineWidth = 7; ctx.strokeStyle = '#150a36'; ctx.strokeText(t.txt, t.x, y);
+    ctx.fillStyle = t.gold ? '#ffe600' : '#ffffff'; ctx.fillText(t.txt, t.x, y);
+  }
+  ctx.globalAlpha = 1;
+
+  // fireworks after the win
+  if (state === 'won') {
+    fwTimer -= dt;
+    if (fwTimer <= 0) {
+      fwTimer = $('end').hidden ? .25 : .7;
+      const x = rand(W*.12, W*.88), y = rand(H*.12, H*.45), c = pick(COLORS);
+      burst(x, y, c, 40, 1.5, .6);
+      rings.push({x, y, r:10, max:S*.18, age:0, c:'#ffffff'});
+      if ($('end').hidden) popSound(rand(.6, .9));
+    }
+  }
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(.05, (now - last)/1000); last = now;
+  frame(dt);
+  requestAnimationFrame(loop);
+}
+document.addEventListener('visibilitychange', () => { last = performance.now(); });
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Rocket Rescue</title>
+<meta name="claude:search" content="A kid-friendly space shooter: slide a little rocket along the bottom and zap waves of grumpy cartoon space blobs with a cheer ray. They fly in formation and swoop down; every zap turns one happy and it floats away. Easy, medium and hard levels, no game over.">
+<link href="../fonts/fonts.css" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+</head>
+<body>
+<script src="../common.js"></script>
+<script>
+{
+const {ctx, rand, pick, clamp} = R;
+const CFG = [
+  {goal: 30, rows: 2, cols: 6, dive: 4.5, goo: 2.6, gooSpeed: .22, diveSpeed: .3},
+  {goal: 50, rows: 3, cols: 7, dive: 3, goo: 1.5, gooSpeed: .28, diveSpeed: .4},
+  {goal: 80, rows: 4, cols: 8, dive: 1.8, goo: .9, gooSpeed: .34, diveSpeed: .5}
+];
+const KINDS = [
+  {c: '#2bff88', eyes: 1, ant: 1},
+  {c: '#a24bff', eyes: 2, ant: 2},
+  {c: '#ff3bd4', eyes: 2, tent: 1},
+  {c: '#00e5ff', eyes: 3, ant: 1}
+];
+let cfg = CFG[0], rx, tx, aliens = [], shots = [], goos = [], happy = [], buddies = [], stars = [];
+let fireT = 0, diveT = 0, gooT = 0, buddyT = 0, power = 0, dizzy = 0, wave = 0, waveT = 0, keys = {}, kb = false, sway = 0;
+const rs = () => clamp(Math.min(R.W*.075, R.H*.06), 24, 44);
+const ry = () => R.H - rs()*1.9;
+const ar = () => clamp(Math.min(R.W/(cfg.cols*2.9), R.H*.035), 14, 30);
+
+function layoutStars() { stars = []; for (let i = 0; i < 110; i++) stars.push({x: rand(0, R.W), y: rand(0, R.H), z: rand(.2, 1), tw: rand(0, 6)}); }
+function slot(a) {
+  const sp = ar()*2.6;
+  return {x: R.W/2 + (a.c - (cfg.cols - 1)/2)*sp + Math.sin(sway)*Math.min(R.W*.07, 50), y: Math.max(110, R.H*.13) + a.r*sp*.85 + Math.sin(sway*2 + a.c*.6)*4};
+}
+function newWave() {
+  wave++; aliens = [];
+  for (let r = 0; r < cfg.rows; r++) for (let c = 0; c < cfg.cols; c++) {
+    const side = c < cfg.cols/2 ? -1 : 1;
+    aliens.push({r, c, k: KINDS[(r + wave) % KINDS.length], state: 'enter', t: -(r*cfg.cols + c)*.07 - .3,
+      sx: R.W/2 + side*R.W*.6, sy: -60, x: -999, y: -999, ph: rand(0, 6), blink: rand(0, 4)});
+  }
+  R.banner('Wave ' + wave);
+  R.tones([392, 523, 659], .1, .15, .3, 'square');
+}
+function fire() {
+  if (dizzy > 0) return;
+  const x = rx, y = ry() - rs()*1.1;
+  if (power > 0) shots.push({x: x - rs()*.45, y}, {x: x + rs()*.45, y});
+  else shots.push({x, y});
+  R.tone(1200, .07, {to: 1800, type: 'square', vol: .05});
+}
+function cheer(a) {
+  a.state = 'gone';
+  happy.push({x: a.x, y: a.y, k: a.k, t: 0, vx: rand(-1, 1)*R.S*.15, rot: 0});
+  R.burst(a.x, a.y, a.k.c, 14, .7, .5); R.ring(a.x, a.y, 6, ar()*2.2);
+  R.tone(rand(700, 900), .12, {to: 1400, type: 'sine', vol: .18});
+  R.add(1);
+}
+function bonk(text) {
+  if (dizzy > 0) return;
+  dizzy = 1.2; R.sfx.boing();
+  R.float(rx, ry() - rs()*2, text, {size: 24, c: '#2bff88'});
+}
+
+R.game({
+  key: 'rocket', title: 'Rocket Rescue', sub: 'Slide your rocket and zap the grumpy space blobs with your cheer ray. Watch out for goo!',
+  levels: ['Sleepy blobs', 'Busy blobs', 'Blob storm'],
+  goal: lv => CFG[lv].goal,
+  winText: lv => CFG[lv].goal + ' space blobs cheered up. Super space pilot!',
+  winBanner: 'Space hero!',
+  art: '<svg viewBox="0 0 150 120"><rect width="150" height="120" rx="20" fill="#2a2f6b"/><circle cx="20" cy="70" r="2" fill="#fff"/><circle cx="130" cy="60" r="2" fill="#fff"/><circle cx="35" cy="28" r="13" fill="#2bff88"/><circle cx="35" cy="26" r="5" fill="#fff"/><circle cx="35" cy="26" r="2.5" fill="#150a36"/><circle cx="75" cy="24" r="13" fill="#a24bff"/><circle cx="70" cy="23" r="3.5" fill="#fff"/><circle cx="80" cy="23" r="3.5" fill="#fff"/><circle cx="115" cy="28" r="13" fill="#ff3bd4"/><circle cx="110" cy="27" r="3.5" fill="#fff"/><circle cx="120" cy="27" r="3.5" fill="#fff"/><rect x="73" y="48" width="4" height="16" rx="2" fill="#ffe600"/><g transform="translate(75 92)"><path d="M0 -22 C10 -14 10 6 8 14 L-8 14 C-10 6 -10 -14 0 -22Z" fill="#fff"/><path d="M0 -22 C5 -18 7 -15 8 -12 L-8 -12 C-7 -15 -5 -18 0 -22Z" fill="#ff2d75"/><circle cy="-3" r="5" fill="#00e5ff"/><path d="M-8 6 L-15 16 L-8 14Z M8 6 L15 16 L8 14Z" fill="#ff2d75"/></g></svg>',
+  resize() { layoutStars(); if (rx == null) rx = tx = R.W/2; rx = clamp(rx, 30, R.W - 30); tx = clamp(tx, 30, R.W - 30); },
+  init() { this.resize(); },
+  start(lv) {
+    cfg = CFG[lv]; aliens = []; shots = []; goos = []; happy = []; buddies = [];
+    wave = 0; waveT = .3; fireT = 0; diveT = cfg.dive + 2; gooT = cfg.goo + 2; buddyT = rand(10, 16); power = 0; dizzy = 0;
+    rx = tx = R.W/2;
+    R.banner('Zap the blobs!');
+  },
+  down(x) { tx = x; },
+  move(x) { if (R.down) tx = x; },
+  key_(e) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { keys[e.key] = true; kb = true; return true; } },
+  keyup(e) { keys[e.key] = false; },
+  frame(dt, t) {
+    const {W, H, S} = R, playing = R.state === 'play';
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#141a45'); g.addColorStop(.6, '#2a2f6b'); g.addColorStop(1, '#5b3a8c');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    for (const s of stars) {
+      s.y += S*.08*s.z*dt; if (s.y > H) { s.y = 0; s.x = rand(0, W); }
+      ctx.globalAlpha = .35 + .65*Math.abs(Math.sin(t*1.5 + s.tw));
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(s.x, s.y, s.z*1.8, 0, 6.283); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    R.ball(W*.1, H*.5, clamp(S*.07, 24, 60), '#ff8a1f');
+    ctx.strokeStyle = 'rgba(255,210,63,.7)'; ctx.lineWidth = 4; ctx.beginPath(); ctx.ellipse(W*.1, H*.5, clamp(S*.12, 40, 100), clamp(S*.025, 8, 20), -.3, 0, 6.283); ctx.stroke();
+    R.ball(W*.9, H*.36, clamp(S*.04, 14, 34), '#2bff88');
+    sway += dt*.8;
+    const r0 = ar(), s0 = rs(), RY = ry();
+
+    if (playing) {
+      if (!aliens.some(a => a.state !== 'gone')) { waveT -= dt; if (waveT <= 0) { newWave(); waveT = 1.4; } }
+      if (keys.ArrowLeft) tx = rx - W; else if (keys.ArrowRight) tx = rx + W; else if (kb) { tx = rx; kb = false; }
+      tx = clamp(tx, s0, W - s0);
+      const sp = S*(dizzy > 0 ? .6 : 1.6)*dt;
+      rx += clamp(tx - rx, -sp, sp);
+      fireT -= dt;
+      if (fireT <= 0) { fire(); fireT = power > 0 ? .17 : .24; }
+      if (power > 0) power -= dt;
+      if (dizzy > 0) dizzy -= dt;
+      const inForm = aliens.filter(a => a.state === 'form');
+      diveT -= dt;
+      if (diveT <= 0 && inForm.length) {
+        const a = pick(inForm); a.state = 'dive'; a.t = 0; a.sx = a.x; a.sy = a.y; a.tx = clamp(rx + rand(-1, 1)*W*.1, 40, W - 40); a.dir = a.x < W/2 ? 1 : -1;
+        R.tone(900, .5, {to: 300, type: 'sine', vol: .1, vib: 8, vibAmt: 60});
+        diveT = cfg.dive*rand(.6, 1.3);
+      }
+      gooT -= dt;
+      if (gooT <= 0 && inForm.length) {
+        const a = pick(inForm); goos.push({x: a.x, y: a.y + r0, wob: rand(0, 6)}); gooT = cfg.goo*rand(.6, 1.4);
+        R.tone(220, .15, {to: 160, type: 'sine', vol: .12});
+      }
+      buddyT -= dt;
+      if (buddyT <= 0) { buddies.push({x: -30, y: Math.max(90, H*.12), vx: S*.18, t: 0}); buddyT = rand(14, 20); }
+    }
+    // aliens
+    for (const a of aliens) {
+      if (a.state === 'gone') continue;
+      a.t += dt; a.blink -= dt; if (a.blink < -.12) a.blink = rand(2, 5);
+      const sl = slot(a);
+      if (a.state === 'enter') {
+        if (a.t < 0) continue;
+        const k = Math.min(1, a.t/1.3), e = 1 - (1 - k)**3;
+        const cx = (a.sx + sl.x)/2 + (a.sx < W/2 ? 1 : -1)*W*.25, cy = H*.45;
+        a.x = (1 - e)**2*a.sx + 2*(1 - e)*e*cx + e*e*sl.x;
+        a.y = (1 - e)**2*a.sy + 2*(1 - e)*e*cy + e*e*sl.y;
+        if (k >= 1) a.state = 'form';
+      } else if (a.state === 'form') { a.x = sl.x; a.y = sl.y; }
+      else if (a.state === 'dive') {
+        a.y += S*cfg.diveSpeed*dt*(1 + a.t*.6);
+        const p = clamp((a.y - a.sy)/(H - a.sy), 0, 1.2);
+        a.x = a.sx + (a.tx - a.sx)*Math.min(1, p*1.3) + Math.sin(p*Math.PI*2)*W*.12*a.dir;
+        if (a.y > H + 40) { a.state = 'enter'; a.t = 0; a.sx = sl.x + rand(-60, 60); a.sy = -50; }
+        if (playing && dizzy <= 0 && Math.hypot(a.x - rx, a.y - RY) < r0 + s0*.6) bonk('Boing! Bumped!');
+      }
+      drawAlien(a.x, a.y, r0, a.k, t + a.ph, false, a.blink < 0, a.state === 'dive');
+    }
+    // shots
+    for (let i = shots.length - 1; i >= 0; i--) {
+      const s = shots[i]; s.y -= S*1.5*dt;
+      let hit = s.y < -20;
+      if (!hit) for (const a of aliens) {
+        if (a.state === 'gone' || (a.state === 'enter' && a.t < .2)) continue;
+        if (Math.abs(s.x - a.x) < r0*1.05 && Math.abs(s.y - a.y) < r0*1.05) { cheer(a); hit = true; break; }
+      }
+      if (!hit) for (let j = buddies.length - 1; j >= 0; j--) {
+        const b = buddies[j];
+        if (Math.hypot(s.x - b.x, s.y - b.y) < r0*1.6) {
+          buddies.splice(j, 1); hit = true; power = 8;
+          R.tones([784, 988, 1175, 1568], .07, .18, .35); R.burst(b.x, b.y, '#ffe600', 30, 1, .6);
+          R.float(b.x, b.y + 30, 'Rescued! Double zap!', {size: 26, c: '#ffe600'});
+        }
+      }
+      if (hit) { shots.splice(i, 1); continue; }
+      ctx.fillStyle = power > 0 ? '#ff8fd0' : '#ffe600';
+      ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 10;
+      R.rr(s.x - 3, s.y - 12, 6, 20, 3); ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    // goo drops
+    for (let i = goos.length - 1; i >= 0; i--) {
+      const gd = goos[i]; gd.y += S*cfg.gooSpeed*dt; gd.wob += dt*8;
+      if (gd.y > H + 20) { goos.splice(i, 1); continue; }
+      if (playing && dizzy <= 0 && Math.hypot(gd.x - rx, gd.y - RY) < s0*.8) { goos.splice(i, 1); bonk('Splat! Goo!'); R.splat(rx, RY, '#2bff88', 10, 7); continue; }
+      ctx.fillStyle = '#8ff0b8'; ctx.beginPath(); ctx.ellipse(gd.x, gd.y, 7 + Math.sin(gd.wob)*1.5, 9 - Math.sin(gd.wob)*1.5, 0, 0, 6.283); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.beginPath(); ctx.arc(gd.x - 2, gd.y - 3, 2.2, 0, 6.283); ctx.fill();
+    }
+    // stranded astronaut in a bubble: zap the bubble to rescue them
+    for (let i = buddies.length - 1; i >= 0; i--) {
+      const b = buddies[i]; b.t += dt; b.x += b.vx*dt;
+      if (b.x > W + 40) { buddies.splice(i, 1); continue; }
+      const by = b.y + Math.sin(b.t*3)*8;
+      ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 3; ctx.fillStyle = 'rgba(180,230,255,.25)';
+      ctx.beginPath(); ctx.arc(b.x, by, r0*1.4, 0, 6.283); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; R.rr(b.x - r0*.5, by - r0*.2, r0, r0*.8, r0*.3); ctx.fill();
+      ctx.fillStyle = '#ffc9a3'; ctx.beginPath(); ctx.arc(b.x, by - r0*.45, r0*.42, 0, 6.283); ctx.fill();
+      ctx.strokeStyle = '#cdeefc'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(b.x, by - r0*.45, r0*.55, 0, 6.283); ctx.stroke();
+      ctx.fillStyle = R.INK; ctx.beginPath(); ctx.arc(b.x - r0*.15, by - r0*.5, 2, 0, 6.283); ctx.arc(b.x + r0*.15, by - r0*.5, 2, 0, 6.283); ctx.fill();
+      R.text('Help!', b.x, by - r0*2, 15, '#fff');
+    }
+    // happy blobs floating away
+    for (let i = happy.length - 1; i >= 0; i--) {
+      const h = happy[i]; h.t += dt; h.y -= S*.25*dt; h.x += h.vx*dt; h.rot += dt*2;
+      if (h.t > 1.6) { happy.splice(i, 1); continue; }
+      ctx.globalAlpha = clamp(1.6 - h.t, 0, 1);
+      drawAlien(h.x, h.y, r0*(1 + h.t*.2), h.k, t, true, false, false, Math.sin(h.rot)*.4);
+      ctx.fillStyle = '#ff2d75'; heart(h.x + r0, h.y - r0 - h.t*20, 7);
+      ctx.globalAlpha = 1;
+    }
+    // rocket
+    const s = s0;
+    ctx.save(); ctx.translate(rx, RY); ctx.rotate(dizzy > 0 ? Math.sin(dizzy*20)*.4 : clamp((tx - rx)*.003, -.25, .25));
+    const fl = .7 + Math.random()*.5;
+    ctx.fillStyle = '#ff8a1f'; ctx.beginPath(); ctx.moveTo(-s*.35, s*.6); ctx.quadraticCurveTo(0, s*(1.2 + fl*.5), s*.35, s*.6); ctx.fill();
+    ctx.fillStyle = '#ffe600'; ctx.beginPath(); ctx.moveTo(-s*.2, s*.6); ctx.quadraticCurveTo(0, s*(.95 + fl*.35), s*.2, s*.6); ctx.fill();
+    ctx.fillStyle = '#ff2d75';
+    for (const sx of [-1, 1]) { ctx.beginPath(); ctx.moveTo(sx*s*.4, s*.1); ctx.lineTo(sx*s*.8, s*.75); ctx.lineTo(sx*s*.35, s*.6); ctx.fill(); }
+    const bg2 = ctx.createLinearGradient(-s*.5, 0, s*.5, 0); bg2.addColorStop(0, '#fff'); bg2.addColorStop(1, '#c9d3ea');
+    ctx.fillStyle = bg2; ctx.beginPath(); ctx.moveTo(0, -s*1.05); ctx.bezierCurveTo(s*.6, -s*.6, s*.5, s*.3, s*.38, s*.65); ctx.lineTo(-s*.38, s*.65); ctx.bezierCurveTo(-s*.5, s*.3, -s*.6, -s*.6, 0, -s*1.05); ctx.fill();
+    ctx.fillStyle = power > 0 ? '#ff3bd4' : '#ff2d75'; ctx.beginPath(); ctx.moveTo(0, -s*1.05); ctx.bezierCurveTo(s*.3, -s*.85, s*.4, -s*.7, s*.42, -s*.55); ctx.lineTo(-s*.42, -s*.55); ctx.bezierCurveTo(-s*.4, -s*.7, -s*.3, -s*.85, 0, -s*1.05); ctx.fill();
+    ctx.fillStyle = '#00e5ff'; ctx.strokeStyle = R.INK; ctx.lineWidth = s*.08; ctx.beginPath(); ctx.arc(0, -s*.1, s*.24, 0, 6.283); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.beginPath(); ctx.arc(-s*.07, -s*.17, s*.07, 0, 6.283); ctx.fill();
+    if (dizzy > 0) { ctx.fillStyle = 'rgba(61,220,151,.55)'; ctx.beginPath(); ctx.ellipse(0, -s*.6, s*.45, s*.3, 0, 0, 6.283); ctx.fill(); }
+    ctx.restore();
+    if (dizzy > 0) for (let i = 0; i < 3; i++) { const a = t*6 + i*2.1; R.star(rx + Math.cos(a)*s, RY - s*1.3 + Math.sin(a)*s*.3, 7, a); ctx.fillStyle = '#ffe600'; ctx.fill(); }
+    if (playing && power > 0) R.text('Double zap ' + Math.ceil(power), rx, RY + s*1.3, 14, '#ff8fd0');
+  }
+});
+
+function heart(x, y, s) {
+  ctx.beginPath(); ctx.moveTo(x, y + s*.9);
+  ctx.bezierCurveTo(x - s*1.6, y - s*.2, x - s*.6, y - s*1.3, x, y - s*.35);
+  ctx.bezierCurveTo(x + s*.6, y - s*1.3, x + s*1.6, y - s*.2, x, y + s*.9); ctx.fill();
+}
+
+function drawAlien(x, y, r, k, t, glad, blink, diving, rot = 0) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot + (diving ? Math.sin(t*10)*.2 : 0));
+  const sq = 1 + Math.sin(t*4)*.05;
+  ctx.strokeStyle = k.c; ctx.lineWidth = Math.max(2, r*.12); ctx.lineCap = 'round';
+  for (let i = 0; i < (k.ant || 0); i++) {
+    const sx = k.ant === 2 ? (i ? 1 : -1)*r*.4 : 0;
+    ctx.beginPath(); ctx.moveTo(sx, -r*.7); ctx.lineTo(sx*1.3, -r*1.25); ctx.stroke();
+    ctx.fillStyle = '#ffe600'; ctx.beginPath(); ctx.arc(sx*1.3, -r*1.3, r*.16, 0, 6.283); ctx.fill();
+  }
+  if (k.tent) { ctx.strokeStyle = R.shade(k.c).dark; ctx.lineWidth = r*.22; for (const sx of [-.5, 0, .5]) { ctx.beginPath(); ctx.moveTo(sx*r, r*.6); ctx.quadraticCurveTo(sx*r + Math.sin(t*6 + sx*4)*r*.3, r*1, sx*r, r*1.3); ctx.stroke(); } }
+  ctx.save(); ctx.scale(1/sq, sq); R.ball(0, 0, r, k.c); ctx.restore();
+  const n = k.eyes, er = r*(n === 1 ? .38 : n === 2 ? .26 : .2);
+  for (let i = 0; i < n; i++) {
+    const ex = (i - (n - 1)/2)*r*(n === 3 ? .5 : .55), ey = -r*.12;
+    R.eye(ex, ey, er, 0, glad ? -.5 : .8, blink ? 1 : 0);
+    if (!glad) {
+      const s = n === 1 ? 0 : ex < 0 ? 1 : ex > 0 ? -1 : 0;
+      ctx.strokeStyle = R.INK; ctx.lineWidth = Math.max(2, r*.1); ctx.beginPath();
+      ctx.moveTo(ex - er*1.1, ey - er*1.2 - s*er*.35); ctx.lineTo(ex + er*1.1, ey - er*1.2 + s*er*.35); ctx.stroke();
+    }
+  }
+  ctx.strokeStyle = R.INK; ctx.lineWidth = Math.max(2, r*.1); ctx.lineCap = 'round'; ctx.beginPath();
+  if (glad) { ctx.arc(0, r*.25, r*.3, .2, Math.PI - .2); ctx.stroke(); ctx.fillStyle = 'rgba(255,100,140,.5)'; ctx.beginPath(); ctx.arc(-r*.6, r*.25, r*.14, 0, 6.283); ctx.arc(r*.6, r*.25, r*.14, 0, 6.283); ctx.fill(); }
+  else { ctx.moveTo(-r*.25, r*.5); ctx.quadraticCurveTo(0, r*.32, r*.25, r*.5); ctx.stroke(); }
+  ctx.restore();
+}
+R.dbg = {get aliens() { return aliens; }};
+}
+</script>
+</body>
+</html>

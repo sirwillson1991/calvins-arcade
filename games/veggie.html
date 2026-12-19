@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Veggie Swipe</title>
+<meta name="claude:search" content="A kids swiping game: vegetables fly up over a wooden kitchen board and you swipe to chop carrots, tomatoes, broccoli and corn in half. Skip the silly bombs, which only puff into confetti.">
+<link href="../fonts/fonts.css" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+</head>
+<body>
+<script src="../common.js"></script>
+<script>
+{
+const {ctx, rand, pick, clamp} = R;
+const CFG = [
+  {goal: 25, grav: .7, every: 1.3, bomb: 0, max: 2},
+  {goal: 40, grav: .85, every: 1.05, bomb: .14, max: 3},
+  {goal: 60, grav: 1, every: .8, bomb: .22, max: 4}
+];
+const KINDS = ['carrot', 'tomato', 'broccoli', 'eggplant', 'corn', 'pepper', 'pumpkin'];
+const JUICE = {carrot: '#ff8a1f', tomato: '#ff2d75', broccoli: '#2bff88', eggplant: '#e7d8f7', corn: '#ffe600', pepper: '#9be37a', pumpkin: '#ffb04a'};
+let cfg = CFG[0], items = [], halves = [], trail = [], spawnT = 0, swipeHits = 0, splats = [];
+
+function toss(n) {
+  const {W, H} = R;
+  for (let i = 0; i < n; i++) {
+    const x = rand(W*.15, W*.85), h = H*rand(.5, .78), g = H*cfg.grav;
+    const bomb = Math.random() < cfg.bomb;
+    items.push({kind: bomb ? 'bomb' : pick(KINDS), x, y: H + 40, vx: (W/2 - x)*rand(.15, .45), vy: -Math.sqrt(2*g*h), r: clamp(R.S*.065, 30, 56), rot: rand(0, 6), vr: rand(-2, 2), bomb});
+  }
+  R.tone(200, .15, {to: 400, type: 'sine', vol: .12});
+}
+
+R.dbg = {get items() { return items; }};
+function segHit(ax, ay, bx, by, cx, cy, r) {
+  const dx = bx - ax, dy = by - ay, l = dx*dx + dy*dy;
+  const tt = l ? clamp(((cx - ax)*dx + (cy - ay)*dy)/l, 0, 1) : 0;
+  return Math.hypot(ax + dx*tt - cx, ay + dy*tt - cy) < r;
+}
+
+function chop(it, ang) {
+  items.splice(items.indexOf(it), 1);
+  if (it.bomb) {
+    R.burst(it.x, it.y, null, 50, 1.3, .8); R.ring(it.x, it.y, 10, it.r*3);
+    R.noise(.3, {f: 900, vol: .7}); R.sfx.oops();
+    const lose = Math.min(3, R.count);
+    R.float(it.x, it.y - 30, lose ? 'Poof! -' + lose : 'Poof!', {size: 30});
+    if (lose) R.add(-lose);
+    return;
+  }
+  const nx = Math.cos(ang + Math.PI/2), ny = Math.sin(ang + Math.PI/2), sp = R.S*.25;
+  for (const s of [-1, 1]) halves.push({...it, side: s, cut: ang, vx: it.vx + nx*sp*s, vy: Math.min(it.vy, 0)*.3 + ny*sp*s, vr: s*3, age: 0});
+  R.splat(it.x, it.y, JUICE[it.kind], 12, 8);
+  splats.push({x: it.x, y: it.y, c: JUICE[it.kind], r: it.r*rand(.8, 1.2), age: 0, seed: Math.random()*9});
+  R.noise(.12, {f: 3500, q: 1.5, vol: .6, to: 1500});
+  R.tone(rand(500, 700), .1, {to: 900, type: 'sine', vol: .15});
+  swipeHits++;
+  if (swipeHits >= 3) { R.float(it.x, it.y - 50, 'Combo! +1', {size: 32, c: '#ffe600'}); R.sfx.good(); R.add(2); }
+  else R.add(1);
+}
+
+R.game({
+  key: 'veggie', title: 'Veggie Swipe', sub: 'Swipe to chop the flying veggies. Skip the bombs. They just go poof!',
+  levels: ['No bombs', 'A few bombs', 'Veggie storm'],
+  goal: lv => CFG[lv].goal,
+  winText: lv => CFG[lv].goal + ' veggies chopped. Super chef!',
+  winBanner: 'Super chef!',
+  art: '<svg viewBox="0 0 150 120"><rect width="150" height="120" rx="20" fill="#1a0b45"/><path d="M0 40H150M0 80H150M50 0V120M100 0V120" stroke="#00e5ff" stroke-opacity=".35" stroke-width="2"/><g transform="translate(45 60) rotate(-30)"><path d="M-8 -30 L8 -30 L2 32 L-2 32Z" fill="#ff8a1f"/><path d="M-6 -30 Q-14 -46 -4 -44 Q0 -52 4 -44 Q14 -46 6 -30Z" fill="#2bff88"/></g><circle cx="100" cy="55" r="24" fill="#ff2d75"/><path d="M90 34 L100 40 L110 34 L104 30 L100 34 L96 30Z" fill="#2bff88"/><path d="M20 105 L130 15" stroke="#fff" stroke-width="6" stroke-linecap="round" opacity=".85"/></svg>',
+  start(lv) { cfg = CFG[lv]; items = []; halves = []; trail = []; splats = []; spawnT = .8; R.banner('Swipe!'); },
+  down(x, y) { trail = [{x, y, t: R.time}]; swipeHits = 0; },
+  move(x, y) {
+    if (!R.down) return;
+    const last = trail[trail.length - 1];
+    trail.push({x, y, t: R.time});
+    if (!last) return;
+    const ang = Math.atan2(y - last.y, x - last.x);
+    if (Math.hypot(x - last.x, y - last.y) > 3) {
+      for (let i = items.length - 1; i >= 0; i--) { const it = items[i]; if (segHit(last.x, last.y, x, y, it.x, it.y, it.r*1.05)) chop(it, ang); }
+      if (Math.random() < .2) R.noise(.08, {f: 2000, q: .7, vol: .12});
+    }
+  },
+  up() { swipeHits = 0; },
+  frame(dt, t) {
+    const {W, H} = R;
+    // wooden board background
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#1a0b45'); g.addColorStop(1, '#0b0624');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(0,229,255,.22)'; ctx.lineWidth = 2;
+    const ph = clamp(H/6, 70, 130);
+    for (let y = ph; y < H; y += ph) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    for (let x = ph/2; x < W; x += ph) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(255,59,212,0)'; ctx.lineWidth = 2;
+    for (let i = 0; i < 14; i++) { const y = (i*97) % H + 20; ctx.beginPath(); ctx.moveTo((i*211) % W, y); ctx.quadraticCurveTo((i*211) % W + 80, y - 8, (i*211) % W + 160, y); ctx.stroke(); }
+    // splats on the board
+    for (let i = splats.length - 1; i >= 0; i--) {
+      const s = splats[i]; s.age += dt;
+      if (s.age > 4) { splats.splice(i, 1); continue; }
+      ctx.globalAlpha = clamp((4 - s.age)/2, 0, 1)*.45; ctx.fillStyle = s.c; ctx.beginPath();
+      for (let k = 0; k <= 12; k++) { const a = k/12*6.283, rr = s.r*(.7 + .3*Math.sin(a*5 + s.seed)); ctx.lineTo(s.x + Math.cos(a)*rr, s.y + Math.sin(a)*rr); }
+      ctx.fill(); ctx.globalAlpha = 1;
+    }
+    if (R.state === 'play') {
+      spawnT -= dt;
+      if (spawnT <= 0) { toss(1 + (Math.random()*cfg.max | 0)); spawnT = cfg.every*rand(.8, 1.3) + .3; }
+    }
+    const gr = H*cfg.grav;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      it.vy += gr*dt; it.x += it.vx*dt; it.y += it.vy*dt; it.rot += it.vr*dt;
+      if (it.y > H + 80 && it.vy > 0) { items.splice(i, 1); continue; }
+      drawVeg(it, t);
+    }
+    for (let i = halves.length - 1; i >= 0; i--) {
+      const h = halves[i]; h.age += dt;
+      h.vy += gr*dt; h.x += h.vx*dt; h.y += h.vy*dt;
+      if (h.y > H + 100) { halves.splice(i, 1); continue; }
+      ctx.save();
+      ctx.translate(h.x, h.y); ctx.rotate(h.vr*h.age + h.cut);
+      ctx.beginPath(); ctx.rect(-200, h.side < 0 ? -200 : 0, 400, 200); ctx.clip();
+      ctx.rotate(-h.cut);
+      drawVeg({...h, x: 0, y: 0}, t, true);
+      ctx.restore();
+    }
+    // trail
+    trail = trail.filter(p => R.time - p.t < .14);
+    if (trail.length > 1) {
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (const [w, c] of [[14, 'rgba(255,255,255,.35)'], [6, '#fff']]) {
+        ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath();
+        trail.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke();
+      }
+    }
+  }
+});
+
+function drawVeg(it, t, half) {
+  const r = it.r;
+  ctx.save(); ctx.translate(it.x, it.y); ctx.rotate(it.rot);
+  switch (it.kind) {
+    case 'bomb': {
+      R.ball(0, 0, r*.85, '#3a3f5c');
+      ctx.fillStyle = '#5e6789'; R.rr(-r*.2, -r*1.05, r*.4, r*.3, 4); ctx.fill();
+      ctx.strokeStyle = '#8a5a3c'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(0, -r*1.05); ctx.quadraticCurveTo(r*.3, -r*1.4, r*.15, -r*1.55); ctx.stroke();
+      const f = .6 + Math.random()*.6;
+      R.star(r*.15, -r*1.6, r*.28*f, t*10, 6, .4); ctx.fillStyle = '#ffe600'; ctx.fill();
+      R.star(r*.15, -r*1.6, r*.14*f, t*10, 6, .4); ctx.fillStyle = '#ff2d75'; ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(-r*.25, -r*.1, r*.14, 0, 6.283); ctx.arc(r*.25, -r*.1, r*.14, 0, 6.283); ctx.fill();
+      ctx.fillStyle = R.INK; ctx.beginPath(); ctx.arc(-r*.25, -r*.07, r*.07, 0, 6.283); ctx.arc(r*.25, -r*.07, r*.07, 0, 6.283); ctx.fill();
+      break;
+    }
+    case 'carrot': {
+      ctx.fillStyle = '#2bff88';
+      for (const a of [-.4, 0, .4]) { ctx.save(); ctx.rotate(a); ctx.beginPath(); ctx.ellipse(0, -r*1.05, r*.12, r*.35, 0, 0, 6.283); ctx.fill(); ctx.restore(); }
+      const g = ctx.createLinearGradient(-r*.3, 0, r*.3, 0); g.addColorStop(0, '#ffa463'); g.addColorStop(1, '#e8691f');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(-r*.32, -r*.75); ctx.quadraticCurveTo(0, -r*.9, r*.32, -r*.75); ctx.lineTo(r*.05, r*1.05); ctx.lineTo(-r*.05, r*1.05); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(160,70,20,.5)'; ctx.lineWidth = 2;
+      for (const y of [-.3, .1, .5]) { ctx.beginPath(); ctx.moveTo(-r*.2, y*r); ctx.lineTo(-r*.05, y*r + 3); ctx.stroke(); }
+      if (half) { ctx.fillStyle = '#ffc08a'; ctx.beginPath(); ctx.arc(0, 0, r*.15, 0, 6.283); ctx.fill(); }
+      break;
+    }
+    case 'tomato': {
+      R.ball(0, 0, r*.85, '#ff2d75');
+      if (half) { ctx.fillStyle = '#ff9aa9'; ctx.beginPath(); ctx.arc(0, 0, r*.65, 0, 6.283); ctx.fill(); ctx.fillStyle = '#ffe08a'; for (let i = 0; i < 6; i++) { ctx.beginPath(); ctx.arc(Math.cos(i)*r*.35, Math.sin(i)*r*.35, r*.07, 0, 6.283); ctx.fill(); } }
+      ctx.fillStyle = '#2fb57b'; R.star(0, -r*.75, r*.35, 0, 5, .35); ctx.fill();
+      break;
+    }
+    case 'broccoli': {
+      ctx.fillStyle = '#9be37a'; R.rr(-r*.2, -r*.1, r*.4, r*1, r*.15); ctx.fill();
+      for (const [dx, dy, rr] of [[-.45, -.35, .38], [.45, -.35, .38], [0, -.6, .45], [-.2, -.15, .35], [.25, -.12, .33]]) R.ball(dx*r, dy*r, rr*r, '#2fb57b');
+      break;
+    }
+    case 'eggplant': {
+      ctx.save(); ctx.rotate(.3);
+      const g = ctx.createRadialGradient(-r*.2, 0, r*.1, 0, r*.2, r);
+      g.addColorStop(0, '#b77de8'); g.addColorStop(1, '#5a2a8a');
+      ctx.fillStyle = half ? '#f1e6d0' : g; ctx.beginPath(); ctx.ellipse(0, r*.2, r*.5, r*.8, 0, 0, 6.283); ctx.fill();
+      if (half) { ctx.strokeStyle = '#5a2a8a'; ctx.lineWidth = 5; ctx.stroke(); }
+      ctx.fillStyle = '#2bff88'; ctx.beginPath(); ctx.moveTo(-r*.4, -r*.45); ctx.quadraticCurveTo(0, -r*.75, r*.4, -r*.45); ctx.quadraticCurveTo(0, -r*.5, -r*.4, -r*.45); ctx.fill();
+      ctx.fillRect(-r*.06, -r*.85, r*.12, r*.3);
+      ctx.restore();
+      break;
+    }
+    case 'corn': {
+      ctx.fillStyle = '#ffe600'; ctx.beginPath(); ctx.ellipse(0, 0, r*.38, r*.9, 0, 0, 6.283); ctx.fill();
+      ctx.fillStyle = '#f0a500';
+      for (let y = -6; y <= 6; y++) for (let x = -1; x <= 1; x++) { ctx.beginPath(); ctx.arc(x*r*.18, y*r*.12, r*.055, 0, 6.283); ctx.fill(); }
+      ctx.fillStyle = '#2bff88';
+      for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(0, r*.95); ctx.quadraticCurveTo(s*r*.7, r*.2, s*r*.3, -r*.5); ctx.quadraticCurveTo(s*r*.3, r*.4, 0, r*.95); ctx.fill(); }
+      break;
+    }
+    case 'pepper': {
+      const g = ctx.createRadialGradient(-r*.3, -r*.3, r*.1, 0, 0, r);
+      g.addColorStop(0, '#9be37a'); g.addColorStop(1, '#22a06f');
+      ctx.fillStyle = g; ctx.beginPath();
+      ctx.moveTo(0, -r*.6); ctx.bezierCurveTo(r*.9, -r*.8, r*.9, r*.4, r*.4, r*.8); ctx.quadraticCurveTo(0, r*.6, -r*.4, r*.8); ctx.bezierCurveTo(-r*.9, r*.4, -r*.9, -r*.8, 0, -r*.6); ctx.fill();
+      if (half) { ctx.fillStyle = '#e8ffd8'; ctx.beginPath(); ctx.ellipse(0, 0, r*.45, r*.45, 0, 0, 6.283); ctx.fill(); }
+      ctx.fillStyle = '#2f7a4a'; R.rr(-r*.08, -r*.9, r*.16, r*.35, 4); ctx.fill();
+      break;
+    }
+    case 'pumpkin': {
+      for (const [dx, c] of [[-.4, '#ff8a1f'], [.4, '#ff8a1f'], [0, '#ffa463']]) { ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(dx*r, 0, r*.5, r*.75, 0, 0, 6.283); ctx.fill(); }
+      ctx.strokeStyle = 'rgba(200,90,20,.6)'; ctx.lineWidth = 3;
+      for (const dx of [-.2, .2]) { ctx.beginPath(); ctx.ellipse(dx*r, 0, r*.1, r*.7, 0, 0, 6.283); ctx.stroke(); }
+      ctx.fillStyle = '#7a4a2a'; R.rr(-r*.08, -r*.95, r*.16, r*.3, 4); ctx.fill();
+      break;
+    }
+  }
+  ctx.restore();
+}
+}
+</script>
+</body>
+</html>

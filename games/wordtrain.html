@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Word Builder Train</title>
+<meta name="claude:search" content="A spelling game for young readers: look at the picture, then drag letter blocks into the train cars in the right order to spell the word. Three, four and five letter words.">
+<link href="../fonts/fonts.css" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+</head>
+<body>
+<script src="../common.js"></script>
+<script>
+{
+const {ctx, rand, pick, clamp} = R;
+const WORDS = [
+  ['CAT', 'DOG', 'SUN', 'BUS', 'PIG', 'HAT', 'CUP', 'EGG'],
+  ['FISH', 'FROG', 'CAKE', 'STAR', 'BOAT', 'MOON', 'DUCK', 'TREE'],
+  ['APPLE', 'HOUSE', 'CLOCK', 'ROBOT', 'SNAKE', 'PIZZA', 'CLOUD', 'TRAIN']
+];
+const GOAL = 6;
+const TC = ['#ff2d75', '#ff8a1f', '#2bff88', '#00e5ff', '#a24bff', '#ff3bd4'];
+let lv = 0, word = '', slots = [], locked = [], tiles = [], drag = null, phase = 'enter', tx = 0, queue = [], smoke = [], wiggle = 0;
+let cw, ch, trainY, tile, picY, picR;
+
+function say(w) {
+  try { const u = new SpeechSynthesisUtterance(w.toLowerCase()); u.rate = .85; u.pitch = 1.1; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) {}
+}
+function layout() {
+  const {W, H} = R, n = word.length || 4;
+  cw = Math.min((W - 30)/(n + 1.4), 104); ch = cw*.9;
+  trainY = H*.6;
+  tile = Math.min(cw*.78, 74);
+  picR = clamp(Math.min(H*.15, W*.28), 44, 110); picY = Math.max(96 + picR, H*.3);
+  homes();
+}
+function homes() {
+  const {W, H} = R, n = tiles.length, gap = tile*.22, per = Math.max(1, Math.floor((W - 20)/(tile + gap)));
+  const rows = Math.ceil(n/per);
+  tiles.forEach((t, i) => {
+    const row = Math.floor(i/per), inRow = Math.min(per, n - row*per), col = i - row*per;
+    t.hx = W/2 + (col - (inRow - 1)/2)*(tile + gap);
+    t.hy = Math.min(H - tile*.8 - (rows - 1 - row)*(tile + gap), trainY + ch + tile*1.1 + row*(tile + gap));
+    if (t.slot < 0 && t !== (drag && drag.t)) { t.x = t.x ?? t.hx; t.y = t.y ?? t.hy; }
+  });
+}
+const carX = i => R.W/2 - (word.length*cw + cw*1.3)/2 + cw*1.3 + i*cw + cw/2 + tx;
+const engineX = () => R.W/2 - (word.length*cw + cw*1.3)/2 + cw*.65 + tx;
+
+R.dbg = {get tiles() { return tiles; }, get word() { return word; }, pos: t => pos(t), carX: i => carX(i), get trainY() { return trainY; }, get ch() { return ch; }};
+function newWord() {
+  if (!queue.length) queue = R.shuffle([...WORDS[lv]]);
+  word = queue.pop();
+  slots = Array(word.length).fill(null); locked = Array(word.length).fill(false);
+  const letters = word.split('');
+  if (lv === 2) letters.push(pick('ABDEGLMNPRSTU'.split('').filter(c => !word.includes(c))));
+  tiles = R.shuffle(letters).map(ch => ({ch, slot: -1, c: pick(TC), x: null, y: null, hx: 0, hy: 0, wig: 0}));
+  layout();
+  if (lv === 0) { const t = tiles.find(t => t.ch === word[0]); place(t, 0, true); locked[0] = true; }
+  for (const t of tiles) if (t.slot < 0) { t.x = t.hx; t.y = R.H + 80; }
+  tx = -R.W; phase = 'enter';
+  R.tones([392, 523], .25, .15, .4, 'square');
+}
+function place(t, i, quiet) {
+  if (slots[i] && slots[i] !== t) { const o = slots[i]; o.slot = -1; }
+  if (t.slot >= 0) slots[t.slot] = null;
+  slots[i] = t; t.slot = i;
+  if (!quiet) R.tone(520 + i*80, .12, {type: 'sine', vol: .2});
+  if (slots.every(Boolean)) setTimeout(check, 350);
+}
+function unplace(t) { if (t.slot >= 0) { slots[t.slot] = null; t.slot = -1; } }
+function check() {
+  if (phase !== 'play' || !slots.every(Boolean)) return;
+  let ok = true;
+  slots.forEach((t, i) => { if (t.ch === word[i]) locked[i] = true; else { ok = false; t.wig = .6; } });
+  if (ok) {
+    phase = 'leave'; say(word);
+    R.tones([523, 659, 784, 1047], .1, .2, .4);
+    setTimeout(() => R.tone(660, .5, {type: 'square', vol: .1, lp: 1500, delay: 0}), 400);
+    setTimeout(() => R.tone(880, .6, {type: 'square', vol: .1, lp: 1500}), 650);
+    R.float(R.W/2, trainY - ch*1.4, word + '!', {size: 46, c: '#ffe600'});
+    R.burst(R.W/2, trainY - ch, null, 40, 1.2, .9);
+    R.add(1);
+  } else {
+    R.sfx.boing(); wiggle = .6;
+    R.float(R.W/2, trainY - ch*1.3, 'Almost! Try again', {size: 30});
+    setTimeout(() => { slots.forEach(t => { if (t && t.slot >= 0 && !locked[t.slot]) unplace(t); }); }, 600);
+  }
+}
+
+R.game({
+  key: 'words', title: 'Word Builder Train', sub: 'Look at the picture. Put the letters in the train cars to spell the word!',
+  levels: ['3 letters', '4 letters', '5 letters'],
+  goal: () => GOAL,
+  winText: () => GOAL + ' words spelled. Super speller!',
+  winBanner: 'All aboard!',
+  art: '<svg viewBox="0 0 150 120"><rect x="6" y="54" width="40" height="34" rx="6" fill="#ff2d75"/><rect x="14" y="36" width="20" height="20" rx="4" fill="#ff2d75"/><rect x="50" y="58" width="30" height="30" rx="6" fill="#00e5ff"/><rect x="84" y="58" width="30" height="30" rx="6" fill="#2bff88"/><rect x="118" y="58" width="30" height="30" rx="6" fill="#ffe600"/><text x="65" y="81" text-anchor="middle" font-family="Chakra Petch,sans-serif" font-weight="700" font-size="22" fill="#fff">C</text><text x="99" y="81" text-anchor="middle" font-family="Chakra Petch,sans-serif" font-weight="700" font-size="22" fill="#fff">A</text><text x="133" y="81" text-anchor="middle" font-family="Chakra Petch,sans-serif" font-weight="700" font-size="22" fill="#150a36">T</text><circle cx="18" cy="94" r="8" fill="#150a36"/><circle cx="38" cy="94" r="8" fill="#150a36"/><circle cx="65" cy="94" r="7" fill="#150a36"/><circle cx="99" cy="94" r="7" fill="#150a36"/><circle cx="133" cy="94" r="7" fill="#150a36"/><rect y="102" width="150" height="5" fill="#8a5a3c"/></svg>',
+  resize: layout,
+  start(l) { lv = l; queue = []; newWord(); },
+  down(x, y) {
+    if (phase !== 'play') return;
+    if (Math.hypot(x - R.W/2, y - picY) < picR) { say(word); R.sfx.click(); return; }
+    for (let i = tiles.length - 1; i >= 0; i--) {
+      const t = tiles[i];
+      if (t.slot >= 0 && locked[t.slot]) continue;
+      const p = pos(t);
+      if (Math.abs(x - p.x) < tile*.6 && Math.abs(y - p.y) < tile*.6) {
+        drag = {t, ox: x - p.x, oy: y - p.y, sx: x, sy: y, from: t.slot};
+        unplace(t); t.x = p.x; t.y = p.y; R.sfx.click();
+        tiles.splice(i, 1); tiles.push(t);
+        return;
+      }
+    }
+  },
+  move(x, y) { if (drag) { drag.t.x = x - drag.ox; drag.t.y = y - drag.oy; } },
+  up(x, y) {
+    if (!drag) return;
+    const t = drag.t, tap = Math.hypot(x - drag.sx, y - drag.sy) < 10;
+    let best = -1, bd = 1e9;
+    for (let i = 0; i < word.length; i++) {
+      if (locked[i]) continue;
+      const d = Math.hypot(t.x - carX(i), t.y - (trainY - ch*.35));
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (tap) {
+      if (drag.from < 0) { const free = slots.findIndex((s, i) => !s && !locked[i]); if (free >= 0) place(t, free); }
+      else R.tone(400, .1, {type: 'sine', vol: .15});
+    } else if (best >= 0 && bd < cw*.9) place(t, best);
+    drag = null;
+  },
+  frame(dt, t) {
+    const {W, H} = R;
+    R.sky({horizon: trainY + ch*.55});
+    // ground + track
+    
+    ctx.fillStyle = '#8a5a3c'; for (let x = (tx % 40 + 40) % 40 - 40; x < W; x += 40) ctx.fillRect(x, trainY + ch*.62, 18, 10);
+    ctx.fillStyle = '#5e6789'; ctx.fillRect(0, trainY + ch*.58, W, 6);
+    if (R.state !== 'play' && R.state !== 'won') return;
+    if (phase === 'enter') { tx += (0 - tx)*Math.min(1, dt*3.5); if (Math.abs(tx) < 2) { tx = 0; phase = 'play'; say(word); } }
+    if (phase === 'leave') { tx += (tx + 40)*dt*1.8; if (tx > W*1.3) { if (R.state === 'play') newWord(); } }
+    if (wiggle > 0) wiggle -= dt;
+    // picture
+    ctx.fillStyle = 'rgba(29,43,83,.12)'; ctx.beginPath(); ctx.arc(W/2, picY + 6, picR, 0, 6.283); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(W/2, picY, picR, 0, 6.283); ctx.fill(); R.glow('#00e5ff', 18); ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 6; ctx.stroke(); R.noGlow();
+    ctx.save(); ctx.translate(W/2, picY + Math.sin(t*2)*3); drawPic(word, picR*.62, t); ctx.restore();
+    if (phase === 'play') { ctx.globalAlpha = .7; R.text('Tap to hear it', W/2, picY + picR + 18, 15, '#fff', R.INK, 4); ctx.globalAlpha = 1; }
+    // train
+    const bob = phase !== 'play' ? Math.sin(t*20)*2 : 0;
+    drawEngine(engineX(), trainY + bob, t);
+    for (let i = 0; i < word.length; i++) {
+      const x = carX(i), y = trainY + (phase !== 'play' ? Math.sin(t*20 + i)*2 : 0);
+      ctx.fillStyle = '#5e6789'; ctx.fillRect(x - cw*.6, y + ch*.15, cw*.2, 6);
+      ctx.fillStyle = locked[i] ? '#2bff88' : TC[(i + 3) % TC.length]; R.rr(x - cw*.44, y - ch*.45, cw*.88, ch*.75, 10); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.85)'; R.rr(x - cw*.36, y - ch*.6, cw*.72, ch*.6, 8); ctx.fill();
+      for (const sx of [-1, 1]) { ctx.fillStyle = R.INK; ctx.beginPath(); ctx.arc(x + sx*cw*.24, y + ch*.36, ch*.14, 0, 6.283); ctx.fill(); ctx.fillStyle = '#8a93b5'; ctx.beginPath(); ctx.arc(x + sx*cw*.24, y + ch*.36, ch*.05, 0, 6.283); ctx.fill(); }
+    }
+    // smoke
+    if (phase !== 'play' || Math.random() < dt*1.2) if (Math.random() < .3) smoke.push({x: engineX() + cw*.35, y: trainY - ch*1.05, r: 6, age: 0});
+    for (let i = smoke.length - 1; i >= 0; i--) { const s = smoke[i]; s.age += dt; if (s.age > 1.6) { smoke.splice(i, 1); continue; } s.y -= 30*dt; s.x -= 12*dt; s.r += 14*dt; ctx.globalAlpha = (1.6 - s.age)/1.6*.8; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.283); ctx.fill(); }
+    ctx.globalAlpha = 1;
+    // tiles
+    for (const tl of tiles) {
+      if (tl.wig > 0) tl.wig -= dt;
+      let p;
+      if (drag && drag.t === tl) p = {x: tl.x, y: tl.y};
+      else {
+        const target = pos(tl);
+        tl.x += (target.x - tl.x)*Math.min(1, dt*12); tl.y += (target.y - tl.y)*Math.min(1, dt*12);
+        p = {x: tl.x + (tl.wig > 0 ? Math.sin(tl.wig*40)*6 : 0), y: tl.y};
+      }
+      const lockedHere = tl.slot >= 0 && locked[tl.slot];
+      const s = tl.slot >= 0 ? Math.min(tile, cw*.62) : tile;
+      ctx.fillStyle = 'rgba(29,43,83,.18)'; R.rr(p.x - s/2, p.y - s/2 + 5, s, s, 12); ctx.fill();
+      ctx.fillStyle = lockedHere ? '#22a06f' : tl.c; R.rr(p.x - s/2, p.y - s/2, s, s, 12); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.25)'; R.rr(p.x - s/2 + 4, p.y - s/2 + 4, s - 8, s*.35, 8); ctx.fill();
+      R.text(tl.ch, p.x, p.y + 2, s*.62, '#fff', R.INK, s*.1);
+    }
+  }
+});
+function pos(tl) {
+  if (tl.slot >= 0) return {x: carX(tl.slot), y: trainY - ch*.35 + (phase !== 'play' ? Math.sin(R.time*20 + tl.slot)*2 : 0)};
+  return {x: tl.hx, y: tl.hy};
+}
+
+function drawEngine(x, y, t) {
+  const w = cw*1.25, h = ch;
+  ctx.save(); ctx.translate(x, y);
+  ctx.fillStyle = '#ff2d75'; R.rr(-w*.5, -h*.45, w*.95, h*.75, 10); ctx.fill();
+  ctx.fillStyle = '#c9304e'; R.rr(-w*.5, -h*1.05, w*.45, h*.65, 8); ctx.fill();
+  ctx.fillStyle = '#cdeefc'; R.rr(-w*.42, -h*.95, w*.3, h*.3, 6); ctx.fill();
+  ctx.fillStyle = '#150a36'; R.rr(w*.15, -h*.95, w*.18, h*.5, 4); ctx.fill();
+  ctx.fillStyle = '#ffe600'; ctx.beginPath(); ctx.arc(w*.47, -h*.1, h*.12, 0, 6.283); ctx.fill();
+  ctx.fillStyle = '#4a5680'; ctx.beginPath(); ctx.moveTo(w*.45, h*.3); ctx.lineTo(w*.62, h*.45); ctx.lineTo(w*.45, h*.45); ctx.fill();
+  for (const [sx, r] of [[-.28, .2], [.22, .16]]) { ctx.fillStyle = R.INK; ctx.beginPath(); ctx.arc(sx*w, h*.36, h*r, 0, 6.283); ctx.fill(); ctx.strokeStyle = '#ffe600'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(sx*w, h*.36, h*r*.55, t*8, t*8 + 4); ctx.stroke(); }
+  ctx.restore();
+}
+
+function drawPic(w, u, t) {
+  const INK = R.INK, c = (col) => { ctx.fillStyle = col; };
+  const circ = (x, y, r, col) => { c(col); ctx.beginPath(); ctx.arc(x*u, y*u, r*u, 0, 6.283); ctx.fill(); };
+  const ell = (x, y, rx, ry, col, a = 0) => { c(col); ctx.beginPath(); ctx.ellipse(x*u, y*u, rx*u, ry*u, a, 0, 6.283); ctx.fill(); };
+  const box = (x, y, w2, h2, col, r = .1) => { c(col); R.rr(x*u, y*u, w2*u, h2*u, r*u); ctx.fill(); };
+  const tri = (pts, col) => { c(col); ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x*u, y*u) : ctx.moveTo(x*u, y*u)); ctx.closePath(); ctx.fill(); };
+  const eyes = (x1, x2, y, r = .09) => { circ(x1, y, r, INK); circ(x2, y, r, INK); circ(x1 - r*.3, y - r*.3, r*.35, '#fff'); circ(x2 - r*.3, y - r*.3, r*.35, '#fff'); };
+  const line = (pts, col, lw) => { ctx.strokeStyle = col; ctx.lineWidth = lw*u; ctx.lineCap = 'round'; ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x*u, y*u) : ctx.moveTo(x*u, y*u)); ctx.stroke(); };
+  switch (w) {
+    case 'CAT': tri([[-.6, -.3], [-.5, -.9], [-.15, -.5]], '#ff8a1f'); tri([[.6, -.3], [.5, -.9], [.15, -.5]], '#ff8a1f'); circ(0, 0, .7, '#ff8a1f'); eyes(-.25, .25, -.1); tri([[-.08, .12], [.08, .12], [0, .22]], '#ff3bd4'); line([[-.2, .32], [0, .25], [.2, .32]], INK, .05); line([[-.35, .15], [-.85, .05]], INK, .03); line([[.35, .15], [.85, .05]], INK, .03); break;
+    case 'DOG': ell(-.62, 0, .22, .45, '#8a5a3c', .3); ell(.62, 0, .22, .45, '#8a5a3c', -.3); circ(0, 0, .65, '#d9a066'); ell(0, .25, .35, .25, '#f4d7b0'); circ(0, .12, .12, INK); eyes(-.22, .22, -.18); line([[-.1, .38], [0, .32], [.1, .38]], INK, .04); ell(0, .5, .1, .12, '#ff2d75'); break;
+    case 'SUN': ctx.save(); ctx.rotate(t*.4); for (let i = 0; i < 10; i++) { ctx.rotate(.628); tri([[-.12, -.6], [.12, -.6], [0, -.95]], '#ffb000'); } ctx.restore(); circ(0, 0, .58, '#ffe600'); eyes(-.2, .2, -.08); line([[-.2, .18], [0, .28], [.2, .18]], INK, .05); break;
+    case 'BUS': box(-.9, -.55, 1.8, .95, '#ffe600', .15); for (let i = 0; i < 4; i++) box(-.78 + i*.42, -.42, .32, .3, '#cdeefc', .05); box(-.9, .08, 1.8, .08, INK, 0); circ(-.5, .45, .18, INK); circ(.5, .45, .18, INK); circ(.82, .2, .07, '#ff8a1f'); break;
+    case 'PIG': tri([[-.55, -.4], [-.45, -.8], [-.15, -.55]], '#f7a1c4'); tri([[.55, -.4], [.45, -.8], [.15, -.55]], '#f7a1c4'); circ(0, 0, .68, '#ffb6d5'); ell(0, .18, .28, .2, '#f7a1c4'); circ(-.1, .18, .06, '#c9306e'); circ(.1, .18, .06, '#c9306e'); eyes(-.25, .25, -.2); break;
+    case 'HAT': ell(0, .35, .9, .2, '#3d6bff'); box(-.5, -.6, 1, .95, '#3d6bff', .15); box(-.5, .05, 1, .18, '#ff2d75', 0); circ(.32, .14, .1, '#ffe600'); break;
+    case 'CUP': ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = .16*u; ctx.beginPath(); ctx.arc(.55*u, 0, .25*u, -1.4, 1.4); ctx.stroke(); tri([[-.6, -.5], [.6, -.5], [.45, .55], [-.45, .55]], '#00e5ff'); ell(0, -.5, .6, .12, '#8a5a3c'); for (let i = 0; i < 3; i++) line([[-.25 + i*.25, -.7], [-.2 + i*.25 + Math.sin(t*3 + i)*.06, -.95]], 'rgba(150,170,200,.8)', .06); break;
+    case 'EGG': ell(0, .05, .55, .72, '#fff8e8'); ctx.strokeStyle = '#d9c9a8'; ctx.lineWidth = .05*u; ctx.beginPath(); ctx.ellipse(0, .05*u, .55*u, .72*u, 0, 0, 6.283); ctx.stroke(); ell(-.2, -.25, .1, .18, '#fff', .4); break;
+    case 'FISH': tri([[.45, 0], [.95, -.4], [.95, .4]], '#ff8a1f'); ell(0, 0, .6, .4, '#ff8a1f'); tri([[-.1, -.38], [.25, -.38], [.05, -.6]], '#ffe600'); circ(-.32, -.08, .09, INK); line([[-.52, .1], [-.42, .14]], INK, .04); line([[.1, -.25], [.1, .25]], '#ffe600', .06); break;
+    case 'FROG': circ(-.32, -.45, .22, '#2bff88'); circ(.32, -.45, .22, '#2bff88'); ell(0, .05, .75, .5, '#2bff88'); circ(-.32, -.47, .12, '#fff'); circ(.32, -.47, .12, '#fff'); circ(-.3, -.45, .06, INK); circ(.34, -.45, .06, INK); line([[-.4, .05], [0, .25], [.4, .05]], INK, .05); break;
+    case 'CAKE': box(-.7, -.1, 1.4, .7, '#f7a1c4', .08); box(-.7, -.15, 1.4, .2, '#fff', .08); for (let i = 0; i < 3; i++) { box(-.36 + i*.32, -.55, .1, .4, ['#00e5ff', '#2bff88', '#ffe600'][i], .03); ell(-.31 + i*.32, -.65 + Math.sin(t*8 + i)*.02, .06, .1, '#ff8a1f'); } circ(-.4, .25, .06, '#ff2d75'); circ(0, .3, .06, '#3d6bff'); circ(.4, .25, .06, '#2bff88'); break;
+    case 'STAR': R.star(0, 0, .85*u, Math.sin(t)*.15, 5, .48); c('#ffe600'); ctx.fill(); ctx.strokeStyle = '#f0a500'; ctx.lineWidth = .06*u; ctx.lineJoin = 'round'; ctx.stroke(); eyes(-.15, .15, -.05, .07); break;
+    case 'BOAT': ell(0, .65, .95, .12, '#00e5ff'); tri([[-.85, .1], [.85, .1], [.55, .55], [-.55, .55]], '#ff2d75'); box(-.04, -.85, .08, .95, '#8a5a3c', .02); tri([[.06, -.8], [.6, -.05], [.06, -.05]], '#fff'); tri([[-.06, -.6], [-.5, -.05], [-.06, -.05]], '#ffe600'); break;
+    case 'MOON': circ(0, 0, .7, '#ffe27a'); circ(.35, -.2, .6, '#fff'); circ(-.35, -.05, .06, INK); line([[-.45, .25], [-.32, .3]], INK, .04); circ(.55, .55, .05, '#ffe600'); circ(.7, -.5, .05, '#ffe600'); break;
+    case 'DUCK': ell(.05, .25, .7, .42, '#ffe600'); circ(-.35, -.3, .35, '#ffe600'); tri([[-.68, -.3], [-.95, -.2], [-.68, -.12]], '#ff8a1f'); circ(-.42, -.38, .07, INK); ell(.15, .2, .3, .17, '#f0b400', -.3); break;
+    case 'TREE': box(-.12, .1, .24, .75, '#8a5a3c', .05); circ(0, -.25, .5, '#2fb57b'); circ(-.38, 0, .35, '#2bff88'); circ(.38, 0, .35, '#2bff88'); circ(.2, -.5, .1, '#ff2d75'); circ(-.25, -.2, .1, '#ff2d75'); break;
+    case 'APPLE': circ(-.25, .1, .55, '#ff2d75'); circ(.25, .1, .55, '#ff2d75'); box(-.04, -.65, .08, .3, '#8a5a3c', .03); ell(.25, -.55, .22, .1, '#2bff88', -.4); ell(-.35, -.1, .08, .18, 'rgba(255,255,255,.5)', .4); break;
+    case 'HOUSE': box(-.6, -.15, 1.2, .9, '#ffe600', .05); tri([[-.8, -.1], [0, -.85], [.8, -.1]], '#ff2d75'); box(-.15, .3, .3, .45, '#8a5a3c', .05); box(-.48, .02, .24, .22, '#cdeefc', .03); box(.24, .02, .24, .22, '#cdeefc', .03); break;
+    case 'CLOCK': circ(0, 0, .8, '#3d6bff'); circ(0, 0, .65, '#fff'); for (let i = 0; i < 12; i++) { const a = i*.524; circ(Math.cos(a)*.52, Math.sin(a)*.52, .04, INK); } line([[0, 0], [Math.cos(t - 1.57)*.45, Math.sin(t - 1.57)*.45]], INK, .06); line([[0, 0], [.28, -.1]], '#ff2d75', .07); circ(0, 0, .06, INK); break;
+    case 'ROBOT': box(-.5, -.2, 1, .85, '#8a93b5', .12); box(-.4, -.8, .8, .55, '#b8c0dc', .12); circ(-.18, -.55, .1, '#00e5ff'); circ(.18, -.55, .1, '#00e5ff'); box(-.2, -.38, .4, .06, INK, .03); line([[0, -.8], [0, -.98]], INK, .05); circ(0, -1, .07, '#ff2d75'); box(-.25, 0, .5, .3, '#5e6789', .05); circ(-.1, .15, .05, '#2bff88'); circ(.1, .15, .05, '#ffe600'); box(-.72, -.1, .18, .5, '#8a93b5', .08); box(.54, -.1, .18, .5, '#8a93b5', .08); break;
+    case 'SNAKE': line([[-.85, .4], [-.5, .1], [-.1, .45], [.3, .1], [.6, -.3]], '#2bff88', .3); circ(.68, -.38, .22, '#2bff88'); circ(.62, -.45, .05, INK); circ(.78, -.45, .05, INK); line([[.88, -.3], [1, -.25], [1.05, -.32]], '#ff2d75', .04); circ(-.5, .1, .05, '#ffe600'); circ(.3, .1, .05, '#ffe600'); break;
+    case 'PIZZA': tri([[-.75, -.55], [.75, -.55], [0, .8]], '#ffe600'); box(-.82, -.7, 1.64, .2, '#d9a066', .1); for (const [x, y] of [[-.3, -.25], [.25, -.3], [0, .2], [-.05, -.4]]) circ(x, y, .11, '#ff2d75'); break;
+    case 'CLOUD': circ(-.45, .1, .35, '#fff'); circ(0, -.15, .48, '#fff'); circ(.45, .1, .35, '#fff'); box(-.6, .05, 1.2, .4, '#fff', .2); ctx.strokeStyle = '#b8d8f0'; ctx.lineWidth = .05*u; ctx.beginPath(); ctx.arc(-.45*u, .1*u, .35*u, 2.2, 4.7); ctx.arc(0, -.15*u, .48*u, 3.6, 6); ctx.arc(.45*u, .1*u, .35*u, 4.8, 1.2); ctx.stroke(); eyes(-.15, .15, .05, .06); break;
+    case 'TRAIN': ctx.save(); ctx.scale(.8, .8); box(-.9, -.3, 1.2, .7, '#00e5ff', .1); box(-.9, -.85, .55, .6, '#3d6bff', .1); box(-.8, -.75, .35, .3, '#cdeefc', .05); box(.1, -.75, .2, .45, INK, .04); circ(-.6, .5, .2, INK); circ(.05, .5, .2, INK); box(.35, -.2, .55, .6, '#ff8a1f', .1); circ(.62, .5, .16, INK); ctx.restore(); break;
+  }
+}
+}
+</script>
+</body>
+</html>

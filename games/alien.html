@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Alien Escape</title>
+<meta name="claude:search" content="A 3D kids runner: a bobblehead boy runs across a neon synthwave grid while goofy aliens chase him. Swipe up or tap to jump, swipe down to slide, grab gold stars. Easy, medium and hard.">
+<link href="../fonts/fonts.css" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+</head>
+<body>
+<script src="../vendor/three.min.js"></script>
+<script src="../common.js"></script>
+<script src="../calvin3d.js"></script>
+<script>
+{
+const T = THREE, {rand, pick, clamp} = R;
+const CFG = [
+  {goal: 300, speed: 7, gap: [15, 21], laser: 0, combo: 0, air: 2},
+  {goal: 500, speed: 9, gap: [12, 17], laser: .35, combo: .15, air: 1},
+  {goal: 800, speed: 11.5, gap: [10, 15], laser: .45, combo: .35, air: 1}
+];
+let cfg = CFG[0];
+const {scene, camera} = K3.setup();
+const bd = K3.backdrop(scene, {near: 40, far: 150, sunY: 16});
+K3.lights(scene);
+const floor = K3.grid({size: 320, cell: 4}); scene.add(floor);
+// the track: dark lane with glowing cyan edges
+const lane = new T.Mesh(new T.PlaneGeometry(400, 2.6), new T.MeshStandardMaterial({color: 0x0b0624, roughness: .4, metalness: .3, transparent: true, opacity: .8}));
+lane.rotation.x = -Math.PI/2; lane.position.y = .01; scene.add(lane);
+for (const z of [-1.3, 1.3]) { const e = new T.Mesh(new T.BoxGeometry(400, .05, .08), K3.glowMat(0x00e5ff)); e.position.set(0, .03, z); scene.add(e); }
+
+// scenery that streams past: pylons behind the track and neon arches over it
+const props = [];
+for (let i = 0; i < 14; i++) {
+  const p = new T.Group();
+  const col = i % 2 ? 0xff3bd4 : 0xa24bff;
+  const post = K3.mesh(new T.BoxGeometry(.25, 3.2, .25), K3.std(0x1a0838, {roughness: .4}), 0, 1.6, 0); p.add(post);
+  const cap = K3.mesh(new T.SphereGeometry(.18, 10, 8), K3.glowMat(col), 0, 3.3, 0); p.add(cap);
+  const gl = K3.glow(col, 1.8); gl.position.y = 3.3; p.add(gl);
+  p.position.set(i*6 - 20, 0, -4.2); scene.add(p); props.push({o: p, gap: 6*14});
+}
+for (let i = 0; i < 4; i++) {
+  const a = new T.Group(), col = [0x00e5ff, 0xff3bd4, 0xa6ff00, 0xffe600][i];
+  const m = K3.glowMat(col);
+  for (const z of [-2.3, 2.3]) a.add(K3.mesh(new T.BoxGeometry(.18, 4.2, .18), m, 0, 2.1, z));
+  a.add(K3.mesh(new T.BoxGeometry(.18, .18, 4.8), m, 0, 4.2, 0));
+  a.position.set(i*28 - 10, 0, 0); scene.add(a); props.push({o: a, gap: 28*4});
+}
+
+// Calvin and his goofy fan club
+const cal = K3.calvin(); scene.add(cal.group);
+const aliens = [];
+for (let i = 0; i < 3; i++) { const a = K3.alien(undefined, [1, 3, 2][i]); a.group.scale.setScalar(.85); a.group.position.set(-2.9 - i*1.05, 0, [-.6, .55, -.05][i]); a.base = a.group.position.clone(); scene.add(a.group); aliens.push(a); }
+const ufo = K3.saucer(); ufo.group.position.set(-7, 5, -1); scene.add(ufo.group);
+
+// state
+let speed = 0, slow = 1, acc = 0, dist = 0, nextAt = 0, vy = 0, y = 0, jumps = 0, slideT = 0, ouch = 0, ph = 0, chase = 0, tips = {}, starStreak = 0, wonT = 0;
+const obs = [], stars = [];
+const grounded = () => y <= 0.0001;
+
+/* ---------- obstacles ---------- */
+const MAT = {
+  rock: new T.MeshStandardMaterial({color: 0x7a2cff, emissive: 0xa24bff, emissiveIntensity: .45, flatShading: true, roughness: .3, metalness: .2}),
+  bar: K3.glowMat(0xa6ff00), post: K3.std(0x1a0838, {roughness: .4}), laser: new T.MeshBasicMaterial({color: 0xff2d75, toneMapped: false})
+};
+function make(type, x) {
+  const g = new T.Group(); let h = .7, hw = .45;
+  if (type === 'rock') {
+    const r = K3.mesh(new T.IcosahedronGeometry(.5, 0), MAT.rock, 0, .38, 0); r.scale.set(1, 1.1, 1.6); r.rotation.set(rand(0, 3), rand(0, 3), 0); g.add(r);
+    K3.edges(r, 0xff3bd4, .8);
+    const r2 = K3.mesh(new T.IcosahedronGeometry(.3, 0), MAT.rock, .1, .2, .7); g.add(r2);
+    h = .78; hw = .5;
+  } else if (type === 'hurdle') {
+    for (const z of [-1.1, 1.1]) g.add(K3.mesh(new T.BoxGeometry(.12, .7, .12), MAT.post, 0, .35, z));
+    const b = K3.mesh(new T.BoxGeometry(.14, .14, 2.4), MAT.bar, 0, .62, 0); g.add(b);
+    const b2 = K3.mesh(new T.BoxGeometry(.1, .1, 2.3), MAT.bar, 0, .3, 0); g.add(b2);
+    h = .72; hw = .2;
+  } else if (type === 'blob') {
+    const a = K3.alien(0x2bff88, 1); a.group.scale.setScalar(.6); a.group.rotation.y = Math.PI; g.add(a.group);
+    // sleepy: shut the eye with a lid
+    const lid = K3.mesh(new T.SphereGeometry(.3, 14, 8, 0, Math.PI*2, 0, Math.PI/2), new T.MeshToonMaterial({color: 0x2bff88}), 0, 0, 0);
+    a.eyes[0].e.add(lid); lid.rotation.z = Math.PI/2;
+    g.userData.alien = a; h = .8; hw = .4;
+  } else if (type === 'laser') {
+    for (const z of [-1.4, 1.4]) {
+      g.add(K3.mesh(new T.BoxGeometry(.22, 2.6, .22), MAT.post, 0, 1.3, z));
+      const k = K3.mesh(new T.SphereGeometry(.14, 10, 8), MAT.laser, 0, 2.05, z); g.add(k);
+    }
+    const beam = new T.Mesh(new T.CylinderGeometry(.07, .07, 2.8, 8), MAT.laser); beam.rotation.x = Math.PI/2; beam.position.y = 2.05; g.add(beam);
+    const halo = new T.Mesh(new T.CylinderGeometry(.2, .2, 2.8, 10, 1, true), new T.MeshBasicMaterial({color: 0xff2d75, transparent: true, opacity: .28, blending: T.AdditiveBlending, depthWrite: false})); halo.rotation.x = Math.PI/2; halo.position.y = 2.05; g.add(halo);
+    g.userData.beam = halo; hw = .2; h = 0;
+  }
+  g.position.x = x; scene.add(g);
+  obs.push({g, type, hw, h, done: false, fly: null});
+}
+function starLine(x, n, arc) {
+  for (let i = 0; i < n; i++) {
+    const m = K3.starMesh(), u = n > 1 ? i/(n - 1) : .5;
+    const yy = arc ? 1.25 + Math.sin(u*Math.PI)*1.55 : 1.25;
+    m.position.set(x + (i - (n - 1)/2)*1.5, yy, 0); scene.add(m);
+    stars.push({m, got: false});
+  }
+}
+function spawn() {
+  const X = 44;
+  const lowType = () => pick(['rock', 'hurdle', 'hurdle', 'blob']);
+  if (Math.random() < cfg.laser) { make('laser', X); if (Math.random() < .5) starLine(X, 3, false); }
+  else { make(lowType(), X); if (Math.random() < .55) starLine(X, 4, true); }
+  if (Math.random() < cfg.combo) {
+    const off = rand(7, 9);
+    if (Math.random() < .5) make('laser', X + off); else make(lowType(), X + off);
+  } else if (Math.random() < .5) starLine(X + rand(7, 9), 3, false);
+}
+function clearWorld() { for (const o of obs) scene.remove(o.g); for (const s of stars) scene.remove(s.m); obs.length = stars.length = 0; }
+
+/* ---------- moves ---------- */
+function jump() {
+  if (R.state !== 'play') return;
+  if (slideT > 0) slideT = 0;
+  if (grounded() || jumps < cfg.air) {
+    jumps++; vy = jumps > 1 ? 8.5 : 9.6;
+    cal.kick(0, -.25, rand(-.3, .3));
+    R.tone(320, .18, {to: 760, type: 'sine', vol: .2});
+  }
+}
+function slide() {
+  if (R.state !== 'play') return;
+  if (!grounded()) vy = Math.min(vy, -14);
+  if (slideT <= 0) { R.noise(.3, {f: 900, to: 300, q: 1, vol: .35}); cal.kick(-.2, -.15, .4); }
+  slideT = .8;
+}
+function ouchie(o) {
+  ouch = .9; slow = .35; chase = 1; starStreak = 0;
+  cal.kick(-.5, .3, rand(-1.5, 1.5));
+  R.sfx.boing(); R.noise(.2, {f: 300, vol: .6});
+  const p = K3.toScreen(new T.Vector3(0, 2.4, 0));
+  R.float(p.x, p.y - 30, pick(['Oof!', 'Whoops!', 'Bonk!', 'Oopsie!']), {c: '#ff3bd4', size: 30});
+  o.fly = {vx: 9, vy: 6, vr: rand(4, 9)};
+}
+
+/* ---------- camera that suits the screen shape ---------- */
+function placeCam(dt) {
+  const asp = innerWidth/innerHeight;
+  const port = clamp((1.3 - asp)/.8, 0, 1); // 0 wide, 1 tall
+  const th = (34 + port*8)*Math.PI/180, D = 8.6 + port*2.2, H = 2 + port*.5;
+  const tx = 1.4 - port*1.1, ty = 1.35 + port*.5 + y*.35;
+  camera.fov = 52 + port*14; camera.updateProjectionMatrix();
+  const want = new T.Vector3(tx - Math.sin(th)*D, ty + H, Math.cos(th)*D);
+  if (ouch > .6) want.x += Math.sin(R.time*60)*.06;
+  camera.position.lerp(want, dt ? 1 - Math.pow(.02, dt) : 1);
+  camera.lookAt(tx, ty, 0);
+}
+
+window.dbg = {camera, aliens, cal, placeCam};
+R.game({
+  key: 'alien', title: 'Alien Escape', sub: 'Goofy aliens want a hug! Tap or swipe up to jump, swipe down to slide under lasers. Grab gold stars.',
+  levels: ['Jog', 'Run', 'Zoom'],
+  goal: lv => CFG[lv].goal,
+  winText: lv => CFG[lv].goal + ' meters! Calvin outran the aliens!',
+  winBanner: 'Escaped!',
+  art: '<svg viewBox="0 0 150 120"><defs><clipPath id="fc"><ellipse cx="95" cy="44" rx="22" ry="30"/></clipPath><linearGradient id="aesk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#07031c"/><stop offset=".7" stop-color="#5a1470"/></linearGradient></defs><rect width="150" height="120" rx="20" fill="url(#aesk)"/><path d="M0 92H150V120H0Z" fill="#12052e"/><path d="M0 92H150M20 120L60 92M75 120V92M130 120L90 92" stroke="#ff3bd4" stroke-width="2"/><rect x="83" y="70" width="24" height="26" rx="8" fill="#f1e7d0"/><polygon points="95,76 97,81 102,81 98,84 100,89 95,86 90,89 92,84 88,81 93,81" fill="#ff8a1f"/><rect x="84" y="94" width="8" height="14" rx="3" fill="#23232e" transform="rotate(20 88 94)"/><rect x="98" y="94" width="8" height="14" rx="3" fill="#23232e" transform="rotate(-25 102 94)"/><image href="../assets/calvin-face.png" x="73" y="14" width="44" height="63" preserveAspectRatio="xMidYMid slice"/><ellipse cx="34" cy="80" rx="20" ry="17" fill="#2bff88"/><line x1="30" y1="64" x2="26" y2="50" stroke="#2bff88" stroke-width="4"/><circle cx="26" cy="47" r="9" fill="#fff"/><circle cx="29" cy="47" r="4.5" fill="#150a36"/><line x1="42" y1="64" x2="46" y2="54" stroke="#2bff88" stroke-width="4"/><circle cx="47" cy="51" r="6" fill="#fff"/><circle cx="49" cy="51" r="3" fill="#150a36"/><path d="M26 84Q36 94 46 84" stroke="#150a36" stroke-width="3" fill="none"/><circle cx="34" cy="58" r="3" fill="#ffe600"/></svg>',
+  init() { placeCam(0); },
+  start(lv, fresh) {
+    cfg = CFG[lv]; clearWorld();
+    dist = 0; acc = 0; nextAt = 10; vy = 0; y = 0; jumps = 0; slideT = 0; ouch = 0; slow = 1; chase = 0; tips = {}; starStreak = 0;
+    speed = cfg.speed;
+    aliens.forEach(a => { a.group.visible = true; a.group.position.copy(a.base); a.group.scale.setScalar(.85); });
+    R.banner('Run, Calvin, run!'); R.sfx.whoosh();
+  },
+  onMenu() { clearWorld(); aliens.forEach(a => { a.group.visible = true; a.group.position.copy(a.base); a.group.scale.setScalar(.85); }); y = 0; vy = 0; slideT = 0; },
+  onWin() { wonT = 0; slideT = 0; },
+  down(x, yy) { this._s = {x, y: yy, used: false}; },
+  move(x, yy) {
+    const s = this._s; if (!s || s.used) return;
+    const dy = yy - s.y;
+    if (dy < -26) { s.used = true; jump(); } else if (dy > 26) { s.used = true; slide(); }
+  },
+  up() { const s = this._s; if (s && !s.used) jump(); this._s = null; },
+  key_(e) {
+    if ([' ', 'ArrowUp', 'w', 'W'].includes(e.key)) { if (!e.repeat) jump(); return true; }
+    if (['ArrowDown', 's', 'S'].includes(e.key)) { if (!e.repeat) slide(); return true; }
+  },
+  frame(dt, t) {
+    const playing = R.state === 'play', won = R.state === 'won';
+    slow = Math.min(1, slow + dt*.7);
+    let v;
+    if (playing) v = speed*slow*(1 + R.count/R.goal*.12);
+    else if (won) { wonT += dt; v = Math.max(0, cfg.speed*(1 - wonT*.8)); }
+    else v = 4.5;
+    // scroll the world
+    const tex = floor.userData.tex; tex.offset.x = (tex.offset.x + v*dt/floor.userData.cell) % 1;
+    for (const p of props) { p.o.position.x -= v*dt; if (p.o.position.x < -24) p.o.position.x += p.gap; }
+    bd.far.position.x = Math.sin(t*.02)*2;
+
+    // distance and spawning
+    if (playing) {
+      dist += v*dt; acc += v*dt;
+      const whole = Math.floor(acc); if (whole > 0) { acc -= whole; R.add(whole); }
+      if (dist >= nextAt) { spawn(); nextAt = dist + rand(...cfg.gap)*(1 - R.count/R.goal*.15); }
+    }
+
+    // Calvin physics
+    vy -= 26*dt; y += vy*dt;
+    if (y <= 0) { if (vy < -6 && jumps) { R.tone(110, .08, {type: 'sine', vol: .15}); cal.kick(0, -.18, 0); } y = 0; vy = 0; jumps = 0; }
+    if (slideT > 0) slideT -= dt;
+    if (ouch > 0) ouch -= dt;
+    cal.group.position.y = y;
+    ph += dt*(v*1.25 + (won ? 0 : 2));
+    const sliding = slideT > 0 && grounded();
+    const legs = [cal.legL, cal.legR];
+    if (won && v < .5) {
+      cal.wave(t); legs.forEach(l => l.position.y = .78);
+      cal.group.rotation.y += (-.6 - cal.group.rotation.y)*dt*3;
+    } else if (sliding) {
+      cal.rest();
+      cal.body.rotation.z = 1.05; cal.body.position.y = .44;
+      legs.forEach(l => { l.position.y = .44; l.rotation.z = 1.35; });
+      cal.armL.rotation.z = cal.armR.rotation.z = -.4; cal.armL.rotation.x = .9; cal.armR.rotation.x = -.9;
+      cal.group.rotation.y = 0;
+    } else {
+      legs.forEach(l => l.position.y = .78);
+      cal.group.rotation.y = 0;
+      if (grounded()) cal.run(ph, Math.min(1, .35 + v/8));
+      else { cal.rest(); cal.legL.rotation.z = .7; cal.legR.rotation.z = -.4; cal.legL.userData.knee.rotation.z = -.8; cal.armL.rotation.z = cal.armR.rotation.z = 0; cal.armL.rotation.x = 2.6; cal.armR.rotation.x = -2.6; cal.body.rotation.z = -.08; }
+      if (ouch > 0) cal.body.rotation.z += Math.sin(ouch*25)*.25*ouch;
+    }
+    // bobble from the running bounce
+    if (grounded() && !sliding && v > 1) cal.bob.vy += Math.cos(ph*2)*dt*3.5;
+    cal.update(dt, camera);
+
+    // aliens chase, closer after a bonk, then fall back
+    chase = Math.max(0, chase - dt*.45);
+    aliens.forEach((a, i) => {
+      const lag = Math.sin(t*1.3 + i*2)*.5;
+      if (won) {
+        a.group.position.y += dt*(wonT > .6 ? 2.2 : 0);
+        a.group.rotation.y += dt*4;
+        const s = Math.max(.05, .85 - Math.max(0, wonT - .6)*.25); a.group.scale.setScalar(s);
+      } else {
+        a.group.position.x = a.base.x + lag + chase*1.6 + (playing ? 0 : .6);
+        a.group.rotation.y = 0;
+      }
+      a.update(dt, t, won ? .6 : clamp(v/8, .5, 1.6));
+    });
+    ufo.group.position.x = won ? -4.6 + Math.min(2, wonT) : -7 + Math.sin(t*.7)*.8;
+    ufo.group.position.y = (won ? 6.2 : 5) + Math.sin(t*1.7)*.3;
+    ufo.beam.visible = won;
+    ufo.update(t);
+
+    // obstacles
+    for (let i = obs.length - 1; i >= 0; i--) {
+      const o = obs[i];
+      if (o.fly) {
+        o.g.position.x += o.fly.vx*dt; o.g.position.y += o.fly.vy*dt; o.fly.vy -= 18*dt; o.g.rotation.z += o.fly.vr*dt;
+      } else o.g.position.x -= v*dt;
+      const x = o.g.position.x;
+      if (o.g.userData.alien) o.g.userData.alien.update(dt*.2, t, .3);
+      if (o.g.userData.beam) o.g.userData.beam.material.opacity = .2 + Math.sin(t*20)*.08;
+      if (playing && !o.done && !tips[o.type === 'laser' ? 'l' : 'j'] && x < 11 + v*.3) {
+        const k = o.type === 'laser' ? 'l' : 'j'; tips[k] = 1;
+        R.banner(k === 'l' ? 'Swipe down: slide!' : 'Jump!');
+      }
+      if (playing && !o.done && Math.abs(x) < o.hw + .3) {
+        const hit = o.type === 'laser' ? !(slideT > 0 && y < .4) : y < o.h - .08;
+        if (hit) { o.done = true; ouchie(o); }
+      }
+      if (!o.done && x < -o.hw - .4) {
+        o.done = true;
+        if (playing) { R.tone(o.type === 'laser' ? 880 : 660, .1, {type: 'sine', vol: .12}); if (Math.random() < .3) { const p = K3.toScreen(new T.Vector3(0, 2.6, 0)); R.float(p.x, p.y - 20, pick(['Nice!', 'Woo!', 'Yes!', 'Whee!']), {c: '#a6ff00', size: 26}); } }
+      }
+      if (x < -30 || o.g.position.y < -8) { scene.remove(o.g); obs.splice(i, 1); }
+    }
+    // stars
+    for (let i = stars.length - 1; i >= 0; i--) {
+      const s = stars[i];
+      s.m.position.x -= v*dt; s.m.rotation.y += dt*3;
+      if (s.got) { s.m.position.y += dt*6; s.m.scale.multiplyScalar(1 - dt*3); }
+      else if (playing && Math.abs(s.m.position.x) < .8 && Math.abs(s.m.position.y - (y + (slideT > 0 ? .8 : 1.4))) < 1.15) {
+        s.got = true; starStreak++;
+        R.sfx.coin();
+        const p = K3.toScreen(s.m.position);
+        R.burst(p.x, p.y, '#ffe600', 10, .45, .5);
+        R.add(3); R.float(p.x, p.y - 20, '+3', {c: '#ffe600', size: 24});
+        if (starStreak % 10 === 0) { R.banner(pick(['Star power!', 'Superstar!', 'Shiny!'])); R.sfx.yay(); }
+      }
+      if (s.m.position.x < -20 || s.m.scale.x < .05) { scene.remove(s.m); stars.splice(i, 1); }
+    }
+
+    placeCam(dt);
+    K3.render();
+    R.ctx.clearRect(0, 0, R.W, R.H);
+  }
+});
+}
+</script>
+</body>
+</html>

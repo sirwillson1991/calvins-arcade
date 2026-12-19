@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Math Balloons</title>
+<meta name="claude:search" content="A math game for young kids: a problem like 7 + 5 shows at the top and you pop the floating balloon with the right answer. Easy addition, medium adding and taking away, hard times tables.">
+<link href="../fonts/fonts.css" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+</head>
+<body>
+<script src="../common.js"></script>
+<script>
+{
+const {ctx, rand, pick, clamp} = R;
+const GOAL = 10;
+let lv = 0, q = null, balloons = [], wrong = 0, solved = 0, cheer = '', last = '';
+
+function ri(a, b) { return a + Math.floor(Math.random()*(b - a + 1)); }
+function makeQ() {
+  let a, b, op, ans;
+  for (let tries = 0; tries < 20; tries++) {
+    if (lv === 0) { op = '+'; ans = ri(2, 10); a = ri(0, ans); b = ans - a; }
+    else if (lv === 1) {
+      if (Math.random() < .55) { op = '+'; ans = ri(5, 20); a = ri(1, Math.min(ans - 1, 12)); b = ans - a; }
+      else { op = '−'; a = ri(5, 20); b = ri(1, Math.min(a, 10)); ans = a - b; }
+    } else {
+      const r = Math.random();
+      if (r < .6) { op = '×'; a = pick([2, 2, 3, 4, 5, 5, 10, 10]); b = ri(1, a === 10 ? 10 : a === 2 || a === 5 ? 10 : 6); if (Math.random() < .5) [a, b] = [b, a]; ans = a*b; }
+      else { op = '−'; a = ri(10, 20); b = ri(2, a - 1); ans = a - b; }
+    }
+    const k = a + op + b; if (k !== last) { last = k; break; }
+  }
+  const opts = new Set([ans]);
+  const spread = lv === 2 && op === '×' ? [1, 2, 3, 5, 10] : [1, 2, 3];
+  while (opts.size < 4) { const d = pick(spread)*(Math.random() < .5 ? -1 : 1), v = ans + d; if (v >= 0) opts.add(v); }
+  q = {txt: a + ' ' + op + ' ' + b, ans};
+  wrong = 0;
+  const lanes = R.shuffle([0, 1, 2, 3]);
+  balloons = [...opts].map((n, i) => mk(n, lanes[i], i));
+}
+function mk(n, lane, i) {
+  const r = clamp(Math.min(R.W/9.5, R.S*.085), 30, 62);
+  const c = pick(R.COLORS.filter(c => c !== '#ffe600'));
+  return {n, lane, x0: 0, x: 0, y: R.H*(.62 + i*.14) + r, r, c, pal: R.shade(c), vy: R.S*rand(.085, .11), ph: rand(0, 6), t: rand(0, 9), shake: 0, gone: false, flee: false};
+}
+
+R.dbg = {get b() { return balloons; }, get q() { return q; }};
+function choose(b) {
+  if (b.n === q.ans) {
+    R.sfx.pop(1); R.sfx.good();
+    R.burst(b.x, b.y, b.c, 40, 1.2, 1); R.ring(b.x, b.y, b.r*.5, b.r*2.4);
+    R.float(clamp(b.x, 110, R.W - 110), b.y - b.r, q.txt + ' = ' + q.ans, {size: 34, c: '#ffe600'});
+    b.gone = true;
+    for (const o of balloons) if (o !== b) o.flee = true;
+    cheer = pick(['Yes!', 'Great job!', 'Super!', 'You got it!', 'Correct!', 'Awesome!']);
+    const done = R.count + 1 >= R.goal;
+    R.add(1);
+    if (!done) setTimeout(() => { if (R.state === 'play') makeQ(); }, 1300);
+    q.done = true;
+  } else {
+    b.shake = .5; wrong++; R.sfx.boing();
+    R.float(clamp(b.x, 70, R.W - 70), b.y - b.r*1.4, 'Try again!', {size: 24});
+  }
+}
+
+R.game({
+  key: 'mathb', title: 'Math Balloons', sub: 'Solve the problem at the top, then pop the balloon with the answer!',
+  levels: ['Adding to 10', 'Add and take away', 'Times tables'],
+  goal: () => GOAL,
+  winText: () => GOAL + ' problems solved. Math whiz!',
+  winBanner: 'Math whiz!',
+  art: '<svg viewBox="0 0 150 120"><rect x="30" y="4" width="90" height="34" rx="17" fill="#fff" stroke="#150a36" stroke-width="3"/><text x="75" y="29" text-anchor="middle" font-family="Chakra Petch,sans-serif" font-weight="700" font-size="22" fill="#150a36">3 + 4</text><ellipse cx="40" cy="78" rx="22" ry="26" fill="#00e5ff"/><ellipse cx="110" cy="80" rx="22" ry="26" fill="#ff2d75"/><ellipse cx="75" cy="72" rx="22" ry="26" fill="#2bff88"/><text x="40" y="86" text-anchor="middle" font-family="Chakra Petch,sans-serif" font-weight="700" font-size="22" fill="#fff">6</text><text x="75" y="80" text-anchor="middle" font-family="Chakra Petch,sans-serif" font-weight="700" font-size="22" fill="#fff">7</text><text x="110" y="88" text-anchor="middle" font-family="Chakra Petch,sans-serif" font-weight="700" font-size="22" fill="#fff">8</text></svg>',
+  start(l) { lv = l; makeQ(); },
+  down(x, y) {
+    if (!q || q.done) return;
+    for (let i = balloons.length - 1; i >= 0; i--) {
+      const b = balloons[i]; if (b.gone || b.flee) continue;
+      const dx = (x - b.x)/(b.r*1.25), dy = (y - b.y)/(b.r*1.4);
+      if (dx*dx + dy*dy <= 1) { choose(b); return; }
+    }
+  },
+  frame(dt, t) {
+    const {W, H, S} = R;
+    R.sky({horizon: R.H*.86});
+    if (R.state === 'play' && q) {
+      for (const b of balloons) {
+        if (b.gone) continue;
+        b.t += dt;
+        b.x0 = W*(b.lane + .5)/4;
+        b.y -= b.vy*(b.flee ? 6 : 1)*dt;
+        if (b.y < -b.r*3 && !b.flee) { b.y = H + b.r*1.5; }
+        if (b.shake > 0) b.shake -= dt;
+        b.x = b.x0 + Math.sin(b.t*.9 + b.ph)*Math.min(14, W*.02) + (b.shake > 0 ? Math.sin(b.shake*50)*8 : 0);
+        drawBalloon(b, t, wrong >= 2 && b.n === q.ans);
+      }
+      // problem card
+      const cw = clamp(S*.6, 220, 420), ch = clamp(S*.15, 70, 110), cx = W/2, cy = Math.max(96, H*.08) + ch*.6;
+      ctx.fillStyle = 'rgba(29,43,83,.12)'; R.rr(cx - cw/2, cy - ch/2 + 7, cw, ch, 28); ctx.fill();
+      ctx.fillStyle = 'rgba(11,6,36,.9)'; R.glow('#00e5ff', 16); ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 3; R.rr(cx - cw/2, cy - ch/2, cw, ch, 18); ctx.fill(); ctx.stroke(); R.noGlow();
+      ctx.font = '700 ' + ch*.55 + 'px ' + R.FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff'; ctx.fillText(q.done ? q.txt + ' = ' + q.ans : q.txt + ' = ?', cx, cy + 3);
+      if (q.done && cheer) R.text(cheer, cx, cy + ch*.9, ch*.38, '#fff', '#2bff88');
+    }
+  }
+});
+
+function drawBalloon(b, t, hint) {
+  const w = b.r, h = b.r*1.15;
+  ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(Math.cos(b.t*.9 + b.ph)*.06);
+  const L = h*1.6, s = Math.sin(b.t*2.2 + b.ph)*w*.28;
+  ctx.beginPath(); ctx.moveTo(0, h + w*.12); ctx.bezierCurveTo(s, h + L*.33, -s, h + L*.66, s*.5, h + L);
+  ctx.strokeStyle = 'rgba(55,65,105,.45)'; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, h - 3); ctx.lineTo(-w*.14, h + w*.15); ctx.quadraticCurveTo(0, h + w*.09, w*.14, h + w*.15); ctx.closePath();
+  ctx.fillStyle = b.pal.dark; ctx.fill();
+  if (hint) { ctx.fillStyle = 'rgba(255,240,150,' + (.35 + .25*Math.sin(t*6)) + ')'; ctx.beginPath(); ctx.ellipse(0, 0, w*1.45, h*1.35, 0, 0, 6.283); ctx.fill(); }
+  ctx.beginPath(); ctx.moveTo(0, h);
+  ctx.bezierCurveTo(-w*.55, h*.78, -w, h*.3, -w, -h*.12); ctx.bezierCurveTo(-w, -h*.72, -w*.56, -h, 0, -h);
+  ctx.bezierCurveTo(w*.56, -h, w, -h*.72, w, -h*.12); ctx.bezierCurveTo(w, h*.3, w*.55, h*.78, 0, h);
+  const g = ctx.createRadialGradient(-w*.35, -h*.42, w*.08, -w*.05, 0, w*1.3);
+  g.addColorStop(0, b.pal.light); g.addColorStop(.42, b.c); g.addColorStop(1, b.pal.dark);
+  ctx.fillStyle = g; ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.beginPath(); ctx.ellipse(-w*.5, -h*.4, w*.12, h*.25, .45, 0, 6.283); ctx.fill();
+  ctx.restore();
+  R.text(String(b.n), b.x, b.y - h*.05, w*(b.n >= 10 ? .8 : .95), '#fff', R.INK, w*.18);
+}
+}
+</script>
+</body>
+</html>

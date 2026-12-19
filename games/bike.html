@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Calvin's BMX Blast</title>
+<meta name="claude:search" content="A 3D kids BMX game: a bobblehead boy in a red helmet rides a blue and orange bike over hills and ramps at sunset. Hold to pedal, tap in the air to do a flip, grab coins. Easy, medium and hard.">
+<link href="../fonts/fonts.css" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+</head>
+<body>
+<script src="../vendor/three.min.js"></script>
+<script src="../common.js"></script>
+<script src="../calvin3d.js"></script>
+<script>
+{
+const T = THREE, {rand, pick, clamp, ctx} = R;
+const GR = 22;
+const CFG = [
+  {goal: 400, kick: [1.4, 2], hill: [.6, 1.4], kickP: .35, vmax: 13, auto: 7},
+  {goal: 700, kick: [1.8, 2.6], hill: [.8, 1.9], kickP: .45, vmax: 15, auto: 7.5},
+  {goal: 1000, kick: [2.2, 3.2], hill: [1, 2.4], kickP: .55, vmax: 17, auto: 8}
+];
+let cfg = CFG[0];
+const {scene, camera} = K3.setup();
+const bd = K3.backdrop(scene, {near: 50, far: 180, sunY: 10, fog: 0x3a0d52});
+const L3 = K3.lights(scene); L3.sun.intensity = 1.1; L3.sun.color.setHex(0xffd2a8);
+
+/* ---------- the track: a list of segments, each a height function ---------- */
+const segs = [];
+let segEnd = -30, base = 0;
+function addSeg(type) {
+  const x0 = segEnd, b0 = base; let len, f, deco = [];
+  if (type === 'flat') { len = rand(6, 12); f = () => b0; }
+  else if (type === 'down') { len = rand(10, 16); const drop = rand(1.5, 3); f = u => b0 - drop*(1 - Math.cos(u*Math.PI))/2; base = b0 - drop; }
+  else if (type === 'hill') { len = rand(7, 11); const A = rand(...cfg.hill); f = u => b0 + A*(1 - Math.cos(u*Math.PI*2))/2; }
+  else if (type === 'kick') {
+    // ramp up to a lip, small dip for the gap, then a long landing slope down
+    const H = rand(...cfg.kick), up = 4.2, gap = 4.5 + H*1.6, land = 8;
+    len = up + gap + land;
+    f = u => {
+      const x = u*len;
+      if (x < up) return b0 + H*(x/up)**2;
+      if (x < up + gap) { const v = (x - up)/gap; return b0 - .6 - Math.sin(v*Math.PI)*.4; }
+      const v = (x - up - gap)/land; return b0 - .6 - (H*.4)*(1 - Math.cos(v*Math.PI))/2 + 0;
+    };
+    base = b0 - .6 - H*.4;
+    deco.push({lip: x0 + up, h: b0 + H, H, gap});
+  }
+  const s = {x0, len, f, type, deco}; segEnd = x0 + len;
+  segs.push(s); buildSeg(s);
+  return s;
+}
+function groundY(x) {
+  for (let i = segs.length - 1; i >= 0; i--) { const s = segs[i]; if (x >= s.x0) return s.f(clamp((x - s.x0)/s.len, 0, 1)); }
+  return 0;
+}
+// track meshes
+const dirtTex = K3.canvasTex(256, 64, (g, w, h) => {
+  g.fillStyle = '#8a4b26'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 700; i++) { g.fillStyle = `rgba(${pick(['60,25,10', '190,120,70', '40,15,5'])},${rand(.1, .35)})`; g.fillRect(rand(0, w), rand(0, h), rand(1, 4), rand(1, 3)); }
+  g.strokeStyle = 'rgba(40,15,5,.35)'; g.lineWidth = 2; for (let y = 10; y < h; y += 14) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y + rand(-2, 2)); g.stroke(); }
+});
+dirtTex.wrapS = dirtTex.wrapT = T.RepeatWrapping;
+const sideTex = K3.canvasTex(128, 128, (g, w, h) => {
+  const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#5a2a12'); gr.addColorStop(1, '#1a0a05'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 120; i++) { g.fillStyle = `rgba(0,0,0,${rand(.1, .3)})`; g.beginPath(); g.arc(rand(0, w), rand(0, h), rand(1, 4), 0, 7); g.fill(); }
+});
+sideTex.wrapS = sideTex.wrapT = T.RepeatWrapping;
+const topMat = new T.MeshStandardMaterial({map: dirtTex, roughness: .95});
+const sideMat = new T.MeshStandardMaterial({map: sideTex, roughness: 1});
+const edgeMat = K3.glowMat(0x00e5ff);
+const trackMeshes = [];
+function buildSeg(s) {
+  const n = Math.max(4, Math.ceil(s.len*3)), W = 3.2, grp = new T.Group();
+  const top = [], side = [], uvT = [], uvS = [], edge = [];
+  for (let i = 0; i <= n; i++) {
+    const u = i/n, x = s.x0 + u*s.len, y = s.f(u);
+    top.push(x, y, -W/2, x, y, W/2); uvT.push(x/4, 0, x/4, 1);
+    side.push(x, y, W/2, x, -25, W/2); uvS.push(x/4, y/4, x/4, -25/4);
+    edge.push(new T.Vector3(x, y + .03, W/2 + .01));
+  }
+  const idx = n => { const a = []; for (let i = 0; i < n; i++) { const k = i*2; a.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } return a; };
+  const gt = new T.BufferGeometry(); gt.setAttribute('position', new T.Float32BufferAttribute(top, 3)); gt.setAttribute('uv', new T.Float32BufferAttribute(uvT, 2)); gt.setIndex(idx(n)); gt.computeVertexNormals();
+  const gs = new T.BufferGeometry(); gs.setAttribute('position', new T.Float32BufferAttribute(side, 3)); gs.setAttribute('uv', new T.Float32BufferAttribute(uvS, 2)); gs.setIndex(idx(n)); gs.computeVertexNormals();
+  const mt = new T.Mesh(gt, topMat); mt.material.side = T.DoubleSide; grp.add(mt);
+  grp.add(new T.Mesh(gs, sideMat));
+  grp.add(new T.Line(new T.BufferGeometry().setFromPoints(edge), new T.LineBasicMaterial({color: 0x00e5ff})));
+  // ramp lips get a striped board and flags
+  for (const d of s.deco) {
+    const lip = new T.Mesh(new T.BoxGeometry(.25, .12, W), new T.MeshStandardMaterial({color: 0xffe600, emissive: 0xff8a1f, emissiveIntensity: .5}));
+    lip.position.set(d.lip - .1, d.h + .02, 0); grp.add(lip);
+    for (const z of [-W/2 - .2, W/2 + .2]) {
+      const pole = K3.mesh(new T.CylinderGeometry(.04, .04, 2, 6), K3.std(0xffffff), d.lip - .2, d.h + 1, z); grp.add(pole);
+      const flag = new T.Mesh(new T.PlaneGeometry(.7, .45), new T.MeshBasicMaterial({color: pick([0xff3bd4, 0x00e5ff, 0xa6ff00]), side: T.DoubleSide, toneMapped: false})); flag.position.set(d.lip + .15, d.h + 1.75, z); grp.add(flag);
+    }
+    // coins in an arc over the gap
+    for (let i = 0; i < 5; i++) {
+      const u = (i + .5)/5, x = d.lip + u*d.gap*1.1, y = d.h + .9 + Math.sin(u*Math.PI)*d.H*.9;
+      addCoin(x, y);
+    }
+  }
+  if (s.type === 'flat' || s.type === 'down') for (let i = 0; i < 4; i++) { const x = s.x0 + 2 + i*1.2; if (x < s.x0 + s.len) addCoin(x, s.f((x - s.x0)/s.len) + 1.1); }
+  // scenery: cactus or rock silhouettes behind the track
+  for (let i = 0; i < Math.ceil(s.len/5); i++) {
+    const x = s.x0 + rand(0, s.len), y = s.f((x - s.x0)/s.len);
+    if (Math.random() < .5) {
+      const c = new T.Group(), m = K3.std(0x1f7a52, {roughness: .8});
+      c.add(K3.mesh(new T.CylinderGeometry(.22, .25, 2.2, 8), m, 0, 1.1, 0));
+      c.add(K3.mesh(new T.CylinderGeometry(.14, .14, .8, 8), m, .4, 1.3, 0)); c.add(K3.mesh(new T.CylinderGeometry(.14, .14, .6, 8), m, .4, 1.6, 0).translateY(0));
+      c.children[1].rotation.z = Math.PI/2; c.children[2].position.set(.55, 1.75, 0);
+      c.position.set(x, y - .1, rand(-6, -3.5)); c.scale.setScalar(rand(.8, 1.4)); grp.add(c);
+    } else {
+      const r = K3.mesh(new T.DodecahedronGeometry(rand(.5, 1.2), 0), K3.std(0x6b3a5e, {flatShading: true}), x, y, rand(-7, -3.5)); grp.add(r);
+    }
+  }
+  scene.add(grp); trackMeshes.push({grp, end: s.x0 + s.len});
+}
+const coins = [];
+const coinGeo = new T.CylinderGeometry(.32, .32, .08, 20), coinMat = new T.MeshStandardMaterial({color: 0xffd23a, emissive: 0xff9a00, emissiveIntensity: .55, metalness: .6, roughness: .3});
+function addCoin(x, y) { const c = new T.Mesh(coinGeo, coinMat); c.rotation.order = 'YXZ'; c.rotation.x = Math.PI/2; c.position.set(x, y, 0); scene.add(c); coins.push({m: c, got: false}); }
+
+/* ---------- Calvin on his bike ---------- */
+const rig = new T.Group(); scene.add(rig);
+const bike = new T.Group(); rig.add(bike);
+const BLUE = K3.std(0x1f5fd6, {metalness: .5, roughness: .3}), ORANGE = K3.std(0xff7a1a, {metalness: .4, roughness: .35}), BLACK = K3.std(0x15151a, {roughness: .8}), CHROME = K3.std(0xdddddd, {metalness: .9, roughness: .2});
+const WR = .42;
+const tube = (a, b, r, m) => { const v = new T.Vector3().subVectors(b, a), len = v.length(); const t = K3.mesh(new T.CylinderGeometry(r, r, len, 10), m); t.position.copy(a).add(b).multiplyScalar(.5); t.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), v.normalize()); bike.add(t); return t; };
+const P = (x, y) => new T.Vector3(x, y, 0);
+const wheels = [];
+for (const x of [-.62, .66]) {
+  const w = new T.Group(); w.position.set(x, WR, 0); bike.add(w);
+  w.add(new T.Mesh(new T.TorusGeometry(WR - .05, .06, 10, 32), BLACK));
+  const rim = new T.Mesh(new T.TorusGeometry(WR - .12, .03, 8, 32), ORANGE); w.add(rim);
+  for (let i = 0; i < 6; i++) { const sp = new T.Mesh(new T.BoxGeometry(.03, (WR - .12)*2, .02), ORANGE); sp.rotation.z = i*Math.PI/6; w.add(sp); }
+  w.add(new T.Mesh(new T.CylinderGeometry(.06, .06, .14, 10).rotateX(Math.PI/2), CHROME));
+  wheels.push(w);
+}
+const BB = P(-.02, .45), SEAT = P(-.28, 1.02), HEAD = P(.42, .98);
+tube(P(-.62, WR), BB, .035, BLUE); tube(P(-.62, WR), SEAT, .03, BLUE); tube(BB, SEAT, .045, BLUE); tube(BB, HEAD, .05, BLUE); tube(SEAT.clone().add(P(.05, -.05)), HEAD, .045, BLUE);
+tube(HEAD, P(.66, WR), .04, ORANGE); // the fork
+tube(HEAD, P(.4, 1.22), .035, CHROME); tube(P(.4, 1.22).add(new T.Vector3(0, 0, -.3)), P(.4, 1.22).add(new T.Vector3(0, 0, .3)), .025, CHROME);
+const seat = K3.mesh(new T.BoxGeometry(.3, .07, .14), BLACK, -.3, 1.06, 0); bike.add(seat);
+const crank = new T.Group(); crank.position.copy(BB); bike.add(crank);
+const chainring = new T.Mesh(new T.CylinderGeometry(.13, .13, .03, 16).rotateX(Math.PI/2), CHROME); crank.add(chainring);
+const pedals = [];
+for (const s of [1, -1]) { const arm = new T.Mesh(new T.BoxGeometry(.04, .3, .03), CHROME); arm.position.set(0, -.15*s, .12*s); crank.add(arm); const pd = new T.Mesh(new T.BoxGeometry(.16, .04, .1), BLACK); pd.position.set(0, -.3*s, .16*s); crank.add(pd); pedals.push(pd); }
+// a plain number plate in place of any brand decals
+const plateTex = K3.canvasTex(128, 96, (g, w, h) => { g.fillStyle = '#ffe600'; g.fillRect(0, 0, w, h); g.fillStyle = '#150a36'; g.font = '700 64px Silkscreen, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('7', w/2, h/2 + 4); });
+const plate = new T.Mesh(new T.PlaneGeometry(.32, .24), new T.MeshBasicMaterial({map: plateTex, side: T.DoubleSide})); plate.position.set(.44, 1.1, 0); plate.rotation.y = Math.PI/2*.2; bike.add(plate);
+
+const cal = K3.calvin({helmet: '#e0242c', head: 1.3, onTop: true, pants: 0x1b1b22, shoe: 0x1d2b5c});
+bike.add(cal.group);
+cal.group.position.set(-.2, .2, 0);
+cal.shadow.visible = false;
+const shadow = new T.Mesh(new T.CircleGeometry(1, 24), new T.MeshBasicMaterial({color: 0, transparent: true, opacity: .35, depthWrite: false}));
+shadow.rotation.x = -Math.PI/2; shadow.scale.set(1.2, .5, 1); scene.add(shadow);
+const dust = [];
+
+/* ---------- ride state ---------- */
+let px = 0, py = 0, vx = 0, vy = 0, air = false, airT = 0, pedal = false, rot = 0, flipLeft = 0, flips = 0, best = 0, acc = 0, ph = 0, wob = 0, tips = 0, pitch = 0;
+function resetTrack() {
+  for (const t of trackMeshes) scene.remove(t.grp); trackMeshes.length = 0;
+  for (const c of coins) scene.remove(c.m); coins.length = 0;
+  segs.length = 0; segEnd = -30; base = 0;
+  addSeg('flat'); addSeg('flat'); addSeg('flat');
+  while (segEnd < 120) nextSeg();
+}
+function nextSeg() {
+  const r = Math.random();
+  addSeg(r < cfg.kickP ? 'kick' : r < cfg.kickP + .25 ? 'hill' : r < cfg.kickP + .45 ? 'down' : 'flat');
+  if (Math.random() < .3) addSeg('flat');
+}
+function trick() {
+  if (!air || flipLeft > 0) return;
+  flipLeft = Math.PI*2; R.tone(500, .3, {to: 1200, type: 'sine', vol: .18}); cal.kick(-.2, .2, .6);
+}
+
+R.game({
+  key: 'bike', title: "Calvin's BMX Blast", sub: 'Hold to pedal fast. Fly off the ramps and tap in the air to do a flip! Grab the coins.',
+  levels: ['Little hills', 'Big ramps', 'Mega jumps'],
+  goal: lv => CFG[lv].goal,
+  winText: lv => CFG[lv].goal + ' meters of BMX! Calvin is a pro rider!',
+  winBanner: 'BMX champ!',
+  art: '<svg viewBox="0 0 150 120"><defs><linearGradient id="bxsk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d0a4a"/><stop offset=".75" stop-color="#ff8a1f"/></linearGradient></defs><rect width="150" height="120" rx="20" fill="url(#bxsk)"/><circle cx="118" cy="62" r="18" fill="#ffe600" opacity=".8"/><path d="M0 104Q40 96 70 104L110 84L110 120H0Z" fill="#8a4b26"/><path d="M110 84L110 120H150V100Z" fill="#5a2a12"/><path d="M0 104Q40 96 70 104L110 84" stroke="#00e5ff" stroke-width="2" fill="none"/><g transform="rotate(-14 60 80)"><circle cx="40" cy="92" r="13" fill="none" stroke="#15151a" stroke-width="4"/><circle cx="40" cy="92" r="9" fill="none" stroke="#ff7a1a" stroke-width="2"/><circle cx="82" cy="92" r="13" fill="none" stroke="#15151a" stroke-width="4"/><circle cx="82" cy="92" r="9" fill="none" stroke="#ff7a1a" stroke-width="2"/><path d="M40 92L58 92L52 74L76 76L58 92M76 76L82 92" stroke="#1f5fd6" stroke-width="4" fill="none" stroke-linejoin="round"/><path d="M76 76L82 92" stroke="#ff7a1a" stroke-width="4"/><rect x="48" y="52" width="20" height="22" rx="7" fill="#d8cbb0"/><path d="M60 60L76 70" stroke="#d8cbb0" stroke-width="6" stroke-linecap="round"/><path d="M52 74L58 88" stroke="#1b1b22" stroke-width="6" stroke-linecap="round"/></g><image href="../assets/calvin-face.png" x="36" y="10" width="36" height="52" preserveAspectRatio="xMidYMid slice"/><path d="M36 30Q36 8 54 8Q72 8 72 30Q54 22 36 30Z" fill="#e0242c"/></svg>',
+  init() { cfg = CFG[0]; resetTrack(); px = 0; vx = 5; },
+  start(lv) {
+    cfg = CFG[lv]; resetTrack();
+    px = 0; py = groundY(0); vx = 4; vy = 0; air = false; rot = 0; flipLeft = 0; flips = 0; best = 0; acc = 0; tips = 0; wob = 0;
+    R.banner('Hold to pedal!');
+  },
+  down() { pedal = true; if (air) trick(); },
+  up() { pedal = false; },
+  key_(e) {
+    if ([' ', 'ArrowRight', 'ArrowUp', 'Enter'].includes(e.key)) { if (!e.repeat) { pedal = true; if (air) trick(); } return true; }
+  },
+  keyup(e) { if ([' ', 'ArrowRight', 'ArrowUp', 'Enter'].includes(e.key)) pedal = false; },
+  onMenu() { pedal = false; },
+  frame(dt, t) {
+    const playing = R.state === 'play', menu = R.state === 'menu';
+    const pushing = menu ? true : pedal || R.state === 'won';
+    // speed
+    if (!air) {
+      const h0 = groundY(px), slope = (groundY(px + .2) - h0)/.2;
+      const target = pushing ? cfg.vmax*(menu ? .5 : 1) : cfg.auto*.75;
+      vx += (target - vx)*dt*(pushing ? .9 : .35);
+      vx -= slope*GR*.25*dt;
+      vx = clamp(vx, 4, cfg.vmax*1.25);
+      const nx = px + vx*dt, ng = groundY(nx);
+      const vyGround = (ng - py)/dt;
+      // leave the ground when the track falls away faster than gravity can pull us down
+      const ballistic = py + vy*dt - .5*GR*dt*dt;
+      if (vy > 1.5 && ballistic > ng + .05) { air = true; airT = 0; vy = vy*1.05; R.sfx.whoosh(); cal.kick(0, -.3, 0); if (playing && tips < 2) { tips++; R.banner('Tap: flip!'); } }
+      else { vy = vyGround; py = ng; }
+      px = nx;
+      pitch += (Math.atan(slope) - pitch)*Math.min(1, dt*12);
+    }
+    if (air) {
+      airT += dt;
+      vy -= GR*dt; px += vx*dt; py += vy*dt;
+      const g = groundY(px);
+      if (py <= g) {
+        py = g; air = false;
+        const r = flipLeft;
+        if (flipLeft > 0) {
+          // landed mid-flip: a wobbly but safe landing
+          flipLeft = 0; rot = 0; wob = 1; vx *= .75;
+          if (playing) { const p = K3.toScreen(rig.position); R.float(p.x, p.y - 80, 'Wobble!', {c: '#ffe600', size: 28}); }
+          R.sfx.boing();
+        } else { R.noise(.15, {f: 300, vol: .5}); }
+        cal.kick(0, -.45, rand(-.5, .5));
+        vy = 0;
+        for (let i = 0; i < 10; i++) dust.push({p: new T.Vector3(px + rand(-.5, .5), g + .1, rand(-.5, .5)), v: new T.Vector3(rand(-2, 1), rand(1, 3), rand(-1, 1)), a: 0});
+      }
+      pitch += (Math.atan2(vy, vx)*.5 - pitch)*Math.min(1, dt*3);
+    }
+    // flips
+    if (flipLeft > 0) {
+      const step = Math.min(flipLeft, dt*Math.PI*2/.62);
+      flipLeft -= step; rot += step;
+      if (flipLeft <= 0) {
+        rot = 0; flips++;
+        if (playing) {
+          R.add(10); R.sfx.yay();
+          const p = K3.toScreen(rig.position);
+          R.float(p.x, p.y - 90, pick(['Backflip! +10', 'Flip! +10', 'Rad! +10', 'Sick flip! +10']), {c: '#00e5ff', size: 30});
+          R.burst(p.x, p.y - 40, '#00e5ff', 24, .7, .6);
+        }
+      }
+    }
+    if (wob > 0) wob -= dt*2;
+    // distance
+    if (playing && px > best) { acc += px - best; best = px; const w = Math.floor(acc); if (w > 0) { acc -= w; R.add(w); } }
+    while (segEnd < px + 120) nextSeg();
+    for (let i = trackMeshes.length - 1; i >= 0; i--) if (trackMeshes[i].end < px - 40) { scene.remove(trackMeshes[i].grp); trackMeshes.splice(i, 1); }
+    while (segs.length > 40) segs.shift();
+
+    // rig pose
+    rig.position.set(px, py, 0);
+    rig.rotation.z = pitch + rot + Math.sin(wob*30)*.12*wob;
+    ph += vx*dt/(WR)*(pushing ? 1 : .2);
+    wheels.forEach(w => w.rotation.z = -ph);
+    crank.rotation.z = -ph*.6;
+    // Calvin pedals: legs follow the pedals, hands on the bars
+    cal.rest();
+    const c = -ph*.6;
+    cal.legL.rotation.z = .9 + Math.sin(c)*.45; cal.legR.rotation.z = .9 - Math.sin(c)*.45;
+    cal.legL.userData.knee.rotation.z = -.9 - Math.cos(c)*.4; cal.legR.userData.knee.rotation.z = -.9 + Math.cos(c)*.4;
+    cal.armL.rotation.z = cal.armR.rotation.z = 1.25; cal.armL.rotation.x = .25; cal.armR.rotation.x = -.25;
+    cal.body.rotation.z = -.35 - (pushing && !air ? Math.sin(c*2)*.05 + .1 : 0);
+    cal.body.position.y = .6;
+    cal.legL.position.y = cal.legR.position.y = .62;
+    if (air && flipLeft <= 0 && airT > .25) { cal.armL.rotation.z = 2.7; cal.legL.rotation.z = .4; }
+    if (R.state === 'won') { cal.armL.rotation.z = 2.8 + Math.sin(t*10)*.3; }
+    cal.update(dt, camera);
+    // shadow on the ground
+    const gy = groundY(px); shadow.position.set(px, gy + .03, 0); const hh = py - gy; shadow.scale.set(1.3/(1 + hh*.3), .5/(1 + hh*.3), 1); shadow.material.opacity = .35/(1 + hh*.4);
+    // coins
+    for (let i = coins.length - 1; i >= 0; i--) {
+      const cc = coins[i]; cc.m.rotation.y += dt*4;
+      if (cc.got) { cc.m.position.y += dt*5; cc.m.scale.multiplyScalar(1 - dt*4); }
+      else if (playing && Math.abs(cc.m.position.x - px) < .8 && Math.abs(cc.m.position.y - (py + 1.2)) < 1.3) {
+        cc.got = true; R.sfx.coin(); const p = K3.toScreen(cc.m.position); R.burst(p.x, p.y, '#ffd23a', 8, .4, .5); R.add(2); R.float(p.x, p.y - 16, '+2', {c: '#ffe600', size: 22});
+      }
+      if (cc.m.position.x < px - 30 || cc.m.scale.x < .05) { scene.remove(cc.m); coins.splice(i, 1); }
+    }
+    // dust
+    if (!air && pushing && Math.random() < dt*20) dust.push({p: new T.Vector3(px - .7, gy + .1, rand(-.2, .2)), v: new T.Vector3(rand(-3, -1), rand(.5, 1.5), rand(-.5, .5)), a: 0});
+    for (let i = dust.length - 1; i >= 0; i--) {
+      const d = dust[i];
+      if (!d.s) { d.s = K3.glow(0xd9a066, .5); d.s.material.blending = T.NormalBlending; d.s.material.opacity = .6; scene.add(d.s); }
+      d.a += dt; d.p.addScaledVector(d.v, dt); d.v.y -= dt*2; d.s.position.copy(d.p); d.s.scale.setScalar(.4 + d.a*1.2); d.s.material.opacity = Math.max(0, .55 - d.a*.9);
+      if (d.a > .6) { scene.remove(d.s); dust.splice(i, 1); }
+    }
+
+    // camera
+    const asp = innerWidth/innerHeight, port = clamp((1.3 - asp)/.8, 0, 1);
+    const D = 10.5 + port*7 + clamp(vx - 8, 0, 8)*.25, lead = 3.4 - port*1.5;
+    const want = new T.Vector3(px + lead, py*.7 + gy*.3 + 2.2 + port*.6, D);
+    camera.fov = 50 + port*10; camera.updateProjectionMatrix();
+    camera.position.lerp(want, menu && t < .2 ? 1 : 1 - Math.pow(.02, dt));
+    camera.lookAt(camera.position.x + .4, camera.position.y - 1.4, 0);
+    bd.far.position.set(camera.position.x*.92, camera.position.y*.5, 0);
+
+    K3.render();
+    ctx.clearRect(0, 0, R.W, R.H);
+  }
+});
+window.dbg = {get s() { return [px, py, vx, vy, air, flips].map(v => typeof v === 'number' ? +v.toFixed(1) : v); }, trick, set pedal(v) { pedal = v; }};
+}
+</script>
+</body>
+</html>

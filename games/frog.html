@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Burp the Frog</title>
+<meta name="claude:search" content="A silly kids game: tap buzzing bugs so a cartoon frog zaps them with its tongue, then the full frog lets out bigger and sillier burps.">
+<link href="../fonts/fonts.css" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+</head>
+<body>
+<script src="../common.js"></script>
+<script>
+{
+const {ctx, rand, pick, clamp} = R;
+const CFG = [
+  {need: 4, bugs: 4, speed: .09, size: 1.25, goal: 5},
+  {need: 6, bugs: 5, speed: .14, size: 1, goal: 8},
+  {need: 8, bugs: 6, speed: .21, size: .8, goal: 10}
+];
+const WORDS = ['BURP!', 'BUUURP!', 'BLORP!', 'URRRP!', 'BRAAAP!', 'BURPITY!', 'GLURRRP!', 'BUUURRRP!', 'MEGA BURP!', 'BURP-A-ROO!'];
+const BUGS = ['fly', 'lady', 'bee', 'fire'];
+let cfg = CFG[0], bugs = [], belly = 0, tongue = null, burp = 0, burpWord = '', shake = 0, bubbles = [], blink = 0, gulp = 0;
+let fx, fy, fs;
+
+function layout() { fs = clamp(R.S*.2, 70, 160); fx = R.W/2; fy = R.H*.8 - fs*.2; }
+
+function spawnBug() {
+  const side = Math.random() < .5;
+  const r = clamp(R.S*.035, 16, 30)*cfg.size*rand(.9, 1.15);
+  bugs.push({x: side ? -40 : R.W + 40, y: rand(R.H*.15, R.H*.55), vx: 0, vy: 0, tx: rand(.1, .9)*R.W, ty: rand(.15, .55)*R.H,
+    r, t: rand(0, 9), kind: Math.random() < .12 ? 'gold' : pick(BUGS), caught: false});
+}
+
+R.dbg = {get bugs() { return bugs; }};
+function burpSound(k) {
+  const dur = .55 + k*.9, base = 120 - k*45;
+  R.tone(base, dur, {type: 'sawtooth', vol: .32 + k*.15, lp: 650 + k*300, vib: 22 + k*12, vibAmt: base*.35, to: base*.7, attack: .03});
+  R.tone(base*1.51, dur*.9, {type: 'square', vol: .07, lp: 450, vib: 31, vibAmt: 18, attack: .03});
+  R.noise(dur*.8, {f: 260, q: .7, vol: .25 + k*.2, type: 'lowpass'});
+}
+
+function doBurp() {
+  const k = clamp(R.count/(cfg.goal - 1 || 1), 0, 1);
+  burp = 1.2 + k*.8; shake = .4 + k*.6;
+  burpWord = WORDS[Math.min(WORDS.length - 1, Math.floor(k*(WORDS.length - 1) + rand(0, 1.5)))];
+  burpSound(k);
+  for (let i = 0; i < 14 + k*20; i++) bubbles.push({x: fx + rand(-10, 10), y: fy - fs*.1, vx: rand(-1, 1)*R.S*.25, vy: -rand(.3, .9)*R.S*.5, r: rand(4, 12)*(1 + k), age: 0});
+  belly = 0;
+  setTimeout(() => R.add(1), 500);
+}
+
+function catchBug(b) {
+  b.caught = true;
+  tongue = {b, t: 0, x: b.x, y: b.y};
+  R.tone(600, .12, {to: 200, type: 'sine', vol: .25});
+}
+
+R.game({
+  key: 'frog', title: 'Burp the Frog', sub: 'Tap the bugs to feed the frog. A full frog does a big silly burp!',
+  levels: ['Slow bugs', 'Buzzy bugs', 'Zippy bugs'],
+  goal: lv => CFG[lv].goal,
+  winText: lv => CFG[lv].goal + ' giant burps. What a gassy frog!',
+  winBanner: 'BURP-TASTIC!',
+  art: '<svg viewBox="0 0 150 120"><ellipse cx="75" cy="108" rx="62" ry="10" fill="#3cae6b"/><ellipse cx="75" cy="78" rx="52" ry="34" fill="#2bff88"/><ellipse cx="75" cy="88" rx="32" ry="20" fill="#bff5d9"/><circle cx="52" cy="42" r="17" fill="#2bff88"/><circle cx="98" cy="42" r="17" fill="#2bff88"/><circle cx="52" cy="42" r="10" fill="#fff"/><circle cx="98" cy="42" r="10" fill="#fff"/><circle cx="54" cy="44" r="5" fill="#150a36"/><circle cx="100" cy="44" r="5" fill="#150a36"/><path d="M50 66 Q75 82 100 66" stroke="#150a36" stroke-width="4" fill="none" stroke-linecap="round"/><circle cx="130" cy="20" r="6" fill="#4a5680"/><ellipse cx="126" cy="14" rx="6" ry="4" fill="#cfe8ff"/></svg>',
+  resize: layout,
+  start(lv) {
+    cfg = CFG[lv]; bugs = []; belly = 0; tongue = null; burp = 0; bubbles = [];
+    layout();
+  },
+  down(x, y) {
+    if (tongue || burp > 0) return;
+    let best = null, bd = 1e9;
+    for (const b of bugs) {
+      if (b.caught) continue;
+      const d = Math.hypot(b.x - x, b.y - y);
+      if (d < b.r*2.4 + 14 && d < bd) { bd = d; best = b; }
+    }
+    if (best) catchBug(best);
+    else R.ring(x, y, 4, 22);
+  },
+  frame(dt, t) {
+    const {W, H, S} = R;
+    if (R.state === 'play') while (bugs.filter(b => !b.caught).length < cfg.bugs) spawnBug();
+    ctx.save();
+    if (shake > 0) { shake -= dt; ctx.translate(rand(-1, 1)*shake*12, rand(-1, 1)*shake*12); }
+    R.sky({hills: false, horizon: H*.68});
+    // pond
+    const wy = H*.66;
+    const wg = ctx.createLinearGradient(0, wy, 0, H);
+    wg.addColorStop(0, '#13206a'); wg.addColorStop(1, '#080c33');
+    ctx.fillStyle = wg; ctx.fillRect(-20, wy, W + 40, H - wy + 20);
+    ctx.strokeStyle = 'rgba(0,229,255,.6)'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    for (let i = 0; i < 7; i++) {
+      const rx = ((i*173 + t*18) % (W + 100)) - 50, ry = wy + 20 + (i*47 % (H - wy - 30));
+      ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx + 34, ry); ctx.stroke();
+    }
+    // reeds
+    for (const [rx, h] of [[W*.06, .26], [W*.1, .2], [W*.92, .24], [W*.96, .18]]) {
+      ctx.strokeStyle = '#2f9a5c'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(rx, H); ctx.quadraticCurveTo(rx + 8, H - H*h*.5, rx + Math.sin(t + rx)*6, H - H*h); ctx.stroke();
+      ctx.fillStyle = '#8a5a3c'; R.rr(rx - 6 + Math.sin(t + rx)*6, H - H*h - 10, 12, 30, 6); ctx.fill();
+    }
+    // lily pad
+    ctx.fillStyle = '#2f9a5c'; ctx.beginPath(); ctx.ellipse(fx, fy + fs*.75, fs*1.5, fs*.32, 0, .25, 6.03); ctx.lineTo(fx, fy + fs*.75); ctx.fill();
+    ctx.fillStyle = '#3cae6b'; ctx.beginPath(); ctx.ellipse(fx, fy + fs*.7, fs*1.4, fs*.27, 0, .25, 6.03); ctx.lineTo(fx, fy + fs*.7); ctx.fill();
+
+    // bugs
+    for (let i = bugs.length - 1; i >= 0; i--) {
+      const b = bugs[i]; b.t += dt;
+      if (!b.caught) {
+        const sp = S*cfg.speed*(b.kind === 'gold' ? 1.4 : 1);
+        const dx = b.tx - b.x, dy = b.ty - b.y, d = Math.hypot(dx, dy);
+        if (d < 30) { b.tx = rand(.08, .92)*W; b.ty = rand(.13, .56)*H; }
+        b.vx += (dx/d*sp - b.vx)*dt*2; b.vy += (dy/d*sp - b.vy)*dt*2;
+        b.x += b.vx*dt + Math.sin(b.t*9)*S*.002; b.y += b.vy*dt + Math.cos(b.t*7)*S*.003;
+      }
+      drawBug(b, t);
+    }
+    // tongue
+    if (tongue) {
+      tongue.t += dt;
+      const mx = fx, my = fy - fs*.05;
+      let k = tongue.t < .12 ? tongue.t/.12 : 1 - (tongue.t - .12)/.18;
+      if (tongue.t >= .12) { tongue.b.x = mx + (tongue.x - mx)*k; tongue.b.y = my + (tongue.y - my)*k; }
+      k = clamp(k, 0, 1);
+      const ex = mx + (tongue.x - mx)*k, ey = my + (tongue.y - my)*k;
+      ctx.strokeStyle = '#c9304e'; ctx.lineWidth = fs*.13 + 2; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.strokeStyle = '#ff7f9c'; ctx.lineWidth = fs*.13 - 2;
+      ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(ex, ey); ctx.stroke();
+      if (tongue.t >= .3) {
+        bugs.splice(bugs.indexOf(tongue.b), 1);
+        belly += tongue.b.kind === 'gold' ? 2 : 1;
+        R.tone(220, .18, {to: 110, type: 'sine', vol: .35});
+        R.float(fx, fy - fs*.9, tongue.b.kind === 'gold' ? 'Yum yum!' : pick(['Yum!', 'Gulp!', 'Mmm!', 'Tasty!']), {size: 28});
+        gulp = .25; tongue = null;
+        if (belly >= cfg.need) setTimeout(doBurp, 350);
+        else if (belly >= cfg.need - 1) R.tone(180, .15, {type: 'sine', vol: .25, delay: .2, to: 260});
+      }
+    }
+    drawFrog(t, dt);
+    // bubbles
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+      const b = bubbles[i]; b.age += dt;
+      if (b.age > 2) { bubbles.splice(i, 1); continue; }
+      b.x += b.vx*dt; b.y += b.vy*dt; b.vy *= .98;
+      ctx.globalAlpha = clamp(2 - b.age, 0, 1)*.8;
+      ctx.strokeStyle = '#9fdcb9'; ctx.fillStyle = 'rgba(190,255,215,.35)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 6.283); ctx.fill(); ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    if (burp > 0) {
+      burp -= dt;
+      const k = clamp(R.count/(cfg.goal - 1 || 1), 0, 1);
+      const sz = clamp(S*.09, 34, 80)*(1 + k*.5)*(1 + Math.sin(t*30)*.04);
+      ctx.save(); ctx.translate(W/2, fy - fs*1.9); ctx.rotate(Math.sin(t*12)*.06);
+      R.text(burpWord, 0, 0, sz, '#ffe600', R.INK, sz*.22);
+      ctx.restore();
+    }
+    ctx.restore();
+    if (R.state === 'play') {
+      // belly meter
+      const mw = clamp(S*.35, 140, 260), mx = W/2 - mw/2, my = H - clamp(S*.06, 26, 44);
+      ctx.fillStyle = 'rgba(11,6,36,.85)'; R.glow('#00e5ff', 10); ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 2; R.rr(mx - 8, my - 8, mw + 16, 28, 10); ctx.fill(); ctx.stroke(); R.noGlow();
+      ctx.fillStyle = 'rgba(255,255,255,.12)'; R.rr(mx, my, mw, 12, 6); ctx.fill();
+      ctx.fillStyle = '#2bff88'; R.rr(mx, my, mw*clamp(belly/cfg.need, 0, 1), 12, 6); ctx.fill();
+    }
+  }
+});
+
+function drawFrog(t, dt) {
+  const s = fs, full = clamp(belly/cfg.need, 0, 1);
+  if (gulp > 0) gulp -= dt;
+  const puff = 1 + full*.35 + (gulp > 0 ? Math.sin(gulp*25)*.05 : 0) + (burp > 0 ? Math.sin(t*40)*.04 : 0);
+  const breathe = Math.sin(t*2)*.02;
+  ctx.save(); ctx.translate(fx, fy);
+  // feet
+  ctx.fillStyle = '#2fb57b';
+  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.ellipse(sx*s*.75, s*.62, s*.35, s*.14, sx*.2, 0, 6.283); ctx.fill(); }
+  // body
+  const bw = s*(1 + full*.2), bh = s*.7*(1 + breathe);
+  const g = ctx.createRadialGradient(-s*.3, -s*.3, s*.1, 0, 0, s*1.2);
+  g.addColorStop(0, '#9ff0c8'); g.addColorStop(.5, '#2bff88'); g.addColorStop(1, '#22a06f');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(0, s*.15, bw, bh, 0, 0, 6.283); ctx.fill();
+  // belly
+  ctx.fillStyle = '#d6fbe6'; ctx.beginPath(); ctx.ellipse(0, s*.35, s*.6*puff, s*.38*puff, 0, 0, 6.283); ctx.fill();
+  ctx.strokeStyle = 'rgba(34,160,111,.35)'; ctx.lineWidth = 2;
+  for (let i = 1; i < 3; i++) { ctx.beginPath(); ctx.ellipse(0, s*.35, s*.6*puff*i/3, s*.38*puff*i/3, 0, .3, 2.84); ctx.stroke(); }
+  // arms
+  ctx.fillStyle = '#2fb57b';
+  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.ellipse(sx*s*.55*puff, s*.6, s*.16, s*.12, 0, 0, 6.283); ctx.fill(); }
+  // eyes
+  let lx = 0, ly = -1;
+  const near = bugs.find(b => !b.caught) || (tongue && tongue.b);
+  if (near) { const a = Math.atan2(near.y - fy, near.x - fx); lx = Math.cos(a); ly = Math.sin(a); }
+  blink = (t % 4) < .12 ? 1 : 0;
+  for (const sx of [-1, 1]) {
+    ctx.fillStyle = '#2bff88'; ctx.beginPath(); ctx.arc(sx*s*.42, -s*.42, s*.3, 0, 6.283); ctx.fill();
+    R.eye(sx*s*.42, -s*.45, s*.2, lx, ly, burp > 0 ? 1 : blink);
+  }
+  // cheeks
+  ctx.fillStyle = 'rgba(255,90,140,.6)';
+  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.ellipse(sx*s*.62, -s*.02, s*.12, s*.07, 0, 0, 6.283); ctx.fill(); }
+  // mouth
+  if (burp > 0 || tongue) {
+    const o = burp > 0 ? s*.22 : s*.1;
+    ctx.fillStyle = '#7a2340'; ctx.beginPath(); ctx.ellipse(0, -s*.02, s*.32, o, 0, 0, 6.283); ctx.fill();
+  } else {
+    ctx.strokeStyle = R.INK; ctx.lineWidth = Math.max(3, s*.05); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-s*.42, -s*.08); ctx.quadraticCurveTo(0, s*.18, s*.42, -s*.08); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawBug(b, t) {
+  const r = b.r;
+  ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(clamp(b.vx*.004, -.4, .4));
+  if (b.kind === 'gold') { ctx.fillStyle = 'rgba(255,215,80,.35)'; ctx.beginPath(); ctx.arc(0, 0, r*1.9, 0, 6.283); ctx.fill(); }
+  // wings
+  const flap = Math.sin(t*60 + b.t)*.4;
+  ctx.fillStyle = 'rgba(220,240,255,.85)'; ctx.strokeStyle = 'rgba(29,43,83,.4)'; ctx.lineWidth = 1.5;
+  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.ellipse(sx*r*.55, -r*.7, r*.45, r*.8, sx*(.6 + flap), 0, 6.283); ctx.fill(); ctx.stroke(); }
+  const body = {fly: '#4a5680', lady: '#ff2d75', bee: '#ffe600', fire: '#a24bff', gold: '#ffc531'}[b.kind];
+  R.ball(0, 0, r, body);
+  if (b.kind === 'lady') {
+    ctx.fillStyle = R.INK; ctx.fillRect(-1, -r, 2, r*2);
+    for (const [dx, dy] of [[-.45, -.3], [.45, -.3], [-.4, .35], [.4, .35]]) { ctx.beginPath(); ctx.arc(dx*r, dy*r, r*.17, 0, 6.283); ctx.fill(); }
+  } else if (b.kind === 'bee') {
+    ctx.fillStyle = R.INK; ctx.save(); ctx.beginPath(); ctx.arc(0, 0, r, 0, 6.283); ctx.clip();
+    ctx.fillRect(-r*.15, -r, r*.25, r*2); ctx.fillRect(r*.4, -r, r*.25, r*2); ctx.restore();
+  } else if (b.kind === 'fire') {
+    ctx.fillStyle = 'rgba(255,240,120,' + (.6 + Math.sin(t*6)*.3) + ')'; ctx.beginPath(); ctx.arc(-r*.7, 0, r*.5, 0, 6.283); ctx.fill();
+  }
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(r*.5, -r*.2, r*.3, 0, 6.283); ctx.fill();
+  ctx.fillStyle = R.INK; ctx.beginPath(); ctx.arc(r*.58, -r*.2, r*.15, 0, 6.283); ctx.fill();
+  ctx.restore();
+}
+}
+</script>
+</body>
+</html>

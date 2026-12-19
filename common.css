@@ -1,0 +1,43 @@
+:root{color-scheme:dark;--ink:#150a36;--text:#f4ecff;--soft:#b9a8e8;--cyan:#00e5ff;--mag:#ff3bd4;--lime:#a6ff00;--yel:#ffe600;--bg:#0b0624}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg)}
+body{font-family:"Chakra Petch","Trebuchet MS",system-ui,sans-serif;color:var(--text);-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none}
+canvas{position:fixed;inset:0;touch-action:none;display:block}
+#hud{position:fixed;top:max(12px,env(safe-area-inset-top));left:0;right:0;display:flex;justify-content:center;pointer-events:none;padding:0 72px}
+#hud[hidden]{display:none}
+.pill{background:rgba(11,6,36,.82);border:2px solid var(--cyan);border-radius:16px;padding:8px 22px 12px;box-shadow:0 0 14px rgba(0,229,255,.55),inset 0 0 10px rgba(0,229,255,.2);text-align:center;min-width:170px;max-width:100%}
+#num{font-family:Silkscreen,"Courier New",monospace;font-size:clamp(22px,5.6vw,38px);font-weight:700;line-height:1;color:var(--mag);text-shadow:0 0 8px rgba(255,59,212,.9),0 0 18px rgba(255,59,212,.5);white-space:nowrap}
+#num small{font-size:.5em;color:var(--text);text-shadow:none;font-weight:400}
+.bar{height:8px;border-radius:2px;background:rgba(255,255,255,.12);margin-top:8px;overflow:hidden}
+.bar[hidden]{display:none}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--cyan),var(--mag),var(--yel));box-shadow:0 0 10px var(--mag);transition:width .3s}
+.rb{position:fixed;top:max(14px,env(safe-area-inset-top));width:52px;height:52px;border-radius:14px;border:2px solid var(--mag);background:rgba(11,6,36,.82);box-shadow:0 0 12px rgba(255,59,212,.5);display:grid;place-items:center;cursor:pointer;color:var(--text);padding:0;z-index:5}
+#snd{right:max(14px,env(safe-area-inset-right))}
+#home{left:max(14px,env(safe-area-inset-left))}
+.rb:active{transform:translateY(2px)}
+button:focus-visible{outline:3px solid var(--yel);outline-offset:3px}
+.ov{position:fixed;inset:0;display:grid;place-items:center;padding:20px;background:rgba(5,2,18,.55);z-index:4;overflow:auto}
+.ov[hidden]{display:none}
+.card{background:linear-gradient(#1a0d45,#0f0730);border:3px solid var(--cyan);border-radius:22px;padding:24px 26px 20px;text-align:center;max-width:440px;width:100%;box-shadow:0 0 22px rgba(0,229,255,.55),0 0 60px rgba(255,59,212,.25),inset 0 0 18px rgba(0,229,255,.15);animation:pop .45s cubic-bezier(.3,1.6,.5,1)}
+@keyframes pop{from{transform:scale(.6);opacity:0}}
+.card svg{width:150px;height:auto;display:block;margin:0 auto 10px;filter:drop-shadow(0 0 8px rgba(255,59,212,.45))}
+h1{font-family:Silkscreen,"Courier New",monospace;font-size:clamp(26px,7vw,38px);line-height:1.1;margin:0 0 10px;font-weight:700;color:#fff;text-shadow:0 0 6px var(--mag),0 0 18px var(--mag),0 3px 0 #6a0f7a}
+p{margin:0 0 20px;font-size:18px;color:var(--soft);line-height:1.35;font-weight:500}
+.btn{font:inherit;font-family:Silkscreen,"Courier New",monospace;font-weight:700;font-size:24px;border:3px solid #fff;border-radius:14px;padding:10px 40px;min-height:62px;background:var(--mag);color:#fff;box-shadow:0 0 16px var(--mag),0 5px 0 #8a1580;cursor:pointer;text-shadow:0 2px 0 #8a1580}
+.btn:active{transform:translateY(4px);box-shadow:0 0 16px var(--mag),0 1px 0 #8a1580}
+.link{display:block;margin:12px auto 0;background:none;border:0;font:inherit;font-size:17px;color:var(--cyan);text-decoration:underline;min-height:44px;padding:0 12px;cursor:pointer}
+.link[hidden]{display:none}
+.lv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 4px}
+.lv button{font:inherit;border:2px solid var(--c,#fff);border-radius:14px;min-height:84px;padding:8px 4px;color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1;background:rgba(255,255,255,.04)!important;box-shadow:0 0 12px var(--c),inset 0 0 12px color-mix(in srgb,var(--c) 35%,transparent)!important}
+.lv button:active{transform:translateY(3px)}
+.lv b{font-family:Silkscreen,"Courier New",monospace;font-size:clamp(15px,4vw,19px);font-weight:700;color:var(--c);text-shadow:0 0 8px var(--c)}
+.lv span{font-size:13px;font-weight:600;opacity:.95;margin-top:5px}
+#banner{position:fixed;left:0;right:0;top:36%;text-align:center;font-family:Silkscreen,"Courier New",monospace;font-size:clamp(30px,8vw,64px);font-weight:700;color:#fff;text-shadow:0 0 8px var(--mag),0 0 24px var(--mag),0 4px 0 #6a0f7a;pointer-events:none;opacity:0;padding:0 16px;line-height:1.1;z-index:3}
+#banner.go{animation:bn 2s ease-out}
+@keyframes bn{0%{opacity:0;transform:scale(.4)}14%{opacity:1;transform:scale(1.12)}24%{transform:scale(1)}75%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-50px)}}
+.acts{position:fixed;left:0;right:0;bottom:max(12px,env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;justify-content:center;gap:10px;padding:0 12px;z-index:2}
+.acts[hidden]{display:none}
+.acts button{font:inherit;font-weight:700;font-size:19px;border:2px solid var(--c,#3d6bff);border-radius:14px;min-height:54px;padding:8px 20px;color:#fff;cursor:pointer;background:rgba(11,6,36,.85);box-shadow:0 0 12px var(--c,#3d6bff),inset 0 0 10px color-mix(in srgb,var(--c,#3d6bff) 35%,transparent);text-shadow:0 0 8px var(--c,#3d6bff)}
+.acts button:active{transform:translateY(3px)}
+.acts button:disabled{opacity:.5}
+@media (prefers-reduced-motion:reduce){.card{animation:none}#banner.go{animation-duration:2.4s}}

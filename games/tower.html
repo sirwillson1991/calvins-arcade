@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Bubble Bath Builder</title>
+<meta name="claude:search" content="A kids stacking game: drop wobbly bath toys like rubber ducks, sponges, soap and boats onto a raft in a bubbly bathtub and build a tower up to the star line before it topples.">
+<link href="../fonts/fonts.css" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+<script src="../vendor/matter.min.js"></script>
+</head>
+<body>
+<script src="../common.js"></script>
+<script>
+{
+const {ctx, rand, pick, clamp} = R;
+const M = window.Matter;
+const CFG = [
+  {toys: ['sponge', 'soap', 'block', 'sponge', 'block'], goal: 3.4, swing: .9, range: .38, fric: 1},
+  {toys: ['sponge', 'soap', 'block', 'duck', 'boat', 'bottle'], goal: 4.8, swing: 1.2, range: .45, fric: .8},
+  {toys: ['soap', 'block', 'duck', 'boat', 'bottle', 'ball', 'duck'], goal: 6.2, swing: 1.5, range: .5, fric: .6}
+];
+let physAcc = 0, cfg = CFG[0], engine, raft, toys = [], next = null, cool = 0, still = 0, u, raftY, waterY, raftW, goalH, hookY, bubbles = [], best = 0;
+const BC = ['#ff2d75', '#00e5ff', '#2bff88', '#a24bff', '#ff8a1f'];
+
+function layout() {
+  const {W, H, S} = R;
+  u = clamp(Math.min(W*.11, H*.075), 26, 52);
+  waterY = H*(H > W ? .85 : .8); raftY = waterY - u*.15; raftW = Math.min(W*.66, u*7);
+  hookY = Math.max(110, H*.17);
+  goalH = Math.min(u*cfg.goal, raftY - hookY - u*2.2);
+}
+
+function makeToy(kind, x, y) {
+  const o = {friction: cfg.fric, frictionStatic: 1.2, restitution: .05, density: .002};
+  let b;
+  switch (kind) {
+    case 'sponge': b = M.Bodies.rectangle(x, y, u*1.6, u*.75, o); break;
+    case 'soap': b = M.Bodies.rectangle(x, y, u*1.3, u*.6, {...o, chamfer: {radius: u*.22}, friction: cfg.fric*.6}); break;
+    case 'block': b = M.Bodies.rectangle(x, y, u*.9, u*.9, o); break;
+    case 'duck': b = M.Bodies.rectangle(x, y, u*1.2, u*.85, {...o, chamfer: {radius: u*.3}}); break;
+    case 'bottle': b = M.Bodies.rectangle(x, y, u*.6, u*1.3, {...o, chamfer: {radius: u*.1}}); break;
+    case 'ball': b = M.Bodies.circle(x, y, u*.45, {...o, restitution: .2}); break;
+    case 'boat': b = M.Bodies.fromVertices(x, y, [[{x: -u*.85, y: -u*.3}, {x: u*.85, y: -u*.3}, {x: u*.55, y: u*.32}, {x: -u*.55, y: u*.32}]], o); break;
+  }
+  b.kind = kind; b.c = pick(BC); b.letter = pick('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')); b.born = R.time;
+  return b;
+}
+const newNext = () => { next = {kind: pick(cfg.toys), c: pick(BC)}; next.body = makeToy(next.kind, -999, -999); next.body.c = next.c; };
+
+function reset() {
+  if (!M) return;
+  engine = M.Engine.create();
+  engine.gravity.y = 1;
+  layout();
+  raft = M.Bodies.rectangle(R.W/2, raftY + u*.35, raftW, u*.7, {isStatic: true, friction: 1, frictionStatic: 1.5});
+  M.Composite.add(engine.world, raft);
+  toys = []; still = 0; cool = .3; best = 0;
+  newNext();
+}
+
+R.dbg = {get toys() { return toys; }, get next() { return next; }, get cool() { return cool; }};
+function towerHeight() {
+  let top = raftY;
+  for (const b of toys) {
+    if (R.time - b.born < .4 || b.speed > 1.2) continue;
+    if (Math.abs(b.position.x - R.W/2) > raftW*.6) continue;
+    for (const v of b.vertices) top = Math.min(top, v.y);
+  }
+  return raftY - top;
+}
+
+R.game({
+  key: 'tower', title: 'Bubble Bath Builder', sub: 'Tap to drop each bath toy. Stack them up to the star line!',
+  levels: ['Big blocks', 'Wobbly ducks', 'Bouncy balls'],
+  winText: () => 'Your tower reached the star. Splish splash!',
+  winBanner: 'So tall!',
+  art: '<svg viewBox="0 0 150 120"><rect width="150" height="120" rx="20" fill="#0d0830"/><rect x="10" y="88" width="130" height="22" rx="10" fill="#fff"/><rect x="45" y="70" width="60" height="18" fill="#ffe600"/><rect x="52" y="48" width="46" height="22" rx="8" fill="#ff3bd4"/><ellipse cx="78" cy="32" rx="18" ry="14" fill="#ffe600"/><circle cx="88" cy="20" r="10" fill="#ffe600"/><circle cx="91" cy="18" r="2.5" fill="#150a36"/><path d="M97 21 L106 23 L97 26Z" fill="#ff8a1f"/><circle cx="25" cy="85" r="8" fill="#fff" opacity=".8"/><circle cx="125" cy="84" r="10" fill="#fff" opacity=".8"/></svg>',
+  resize() { if (engine && R.state === 'play') { layout(); M.Body.setPosition(raft, {x: R.W/2, y: raftY + u*.35}); } else layout(); },
+  init() { layout(); if (!M) R.$('sub').textContent = 'This game needs the internet to load. Please check the connection and reload.'; },
+  start(lv) { cfg = CFG[lv]; reset(); R.hud('0 toys', '', 0); R.banner('Tap to drop!'); },
+  down() {
+    if (!M || cool > 0 || !next) return;
+    const x = R.W/2 + Math.sin(R.time*cfg.swing)*raftW*cfg.range;
+    const b = makeToy(next.kind, x, hookY + u*.9);
+    b.c = next.c; b.letter = next.body.letter;
+    M.Composite.add(engine.world, b); toys.push(b);
+    R.tone(500, .2, {to: 250, type: 'sine', vol: .2});
+    cool = .8; next = null; still = 0;
+  },
+  frame(dt, t) {
+    const {W, H, S} = R;
+    // bathroom wall
+    ctx.fillStyle = '#0d0830'; ctx.fillRect(0, 0, W, H);
+    const ts = clamp(S*.09, 40, 70);
+    ctx.strokeStyle = 'rgba(0,229,255,.2)'; ctx.lineWidth = 2;
+    for (let x = (W/2) % ts; x < W; x += ts) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, waterY); ctx.stroke(); }
+    for (let y = ts; y < waterY; y += ts) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    // window light
+    R.glow('#ff3bd4', 14); ctx.strokeStyle = '#ff3bd4'; ctx.lineWidth = 3; R.rr(W*.06, H*.2, ts*1.6, ts*2, 12); ctx.stroke(); ctx.beginPath(); ctx.moveTo(W*.06 + ts*.8, H*.2); ctx.lineTo(W*.06 + ts*.8, H*.2 + ts*2); ctx.stroke(); R.noGlow();
+    if (!M) { R.text('Could not load the game.', W/2, H/2, 26, '#fff'); return; }
+    if (!engine) reset();
+    if (R.state === 'play' || R.state === 'won') {
+      physAcc = Math.min(physAcc + dt, .1); while (physAcc >= 1/60) { M.Engine.update(engine, 1000/60); physAcc -= 1/60; }
+    }
+    // goal line
+    const gy = raftY - goalH;
+    ctx.setLineDash([14, 10]); ctx.strokeStyle = '#ff8a1f'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(Math.max(10, W/2 - raftW*.9), gy); ctx.lineTo(Math.min(W - 46, W/2 + raftW*.9), gy); ctx.stroke(); ctx.setLineDash([]);
+    R.star(Math.min(W/2 + raftW*.9 + 22, W - 24), gy, 20, Math.sin(t*2)*.2); ctx.fillStyle = '#ffe600'; ctx.fill(); ctx.strokeStyle = '#f0a500'; ctx.lineWidth = 3; ctx.stroke();
+    // tub back
+    ctx.fillStyle = '#1a1050'; R.rr(W*.02, waterY - u*.6, W*.96, H - waterY + u*.6 + 30, 40); ctx.fill();
+    // water + foam in front
+    const wg = ctx.createLinearGradient(0, waterY, 0, H);
+    wg.addColorStop(0, 'rgba(0,180,255,.55)'); wg.addColorStop(1, 'rgba(60,40,200,.75)');
+    ctx.fillStyle = wg; ctx.beginPath(); ctx.moveTo(W*.02, H);
+    for (let x = W*.02; x <= W*.98; x += 10) ctx.lineTo(x, waterY + Math.sin(x*.03 + t*2)*4);
+    ctx.lineTo(W*.98, H); ctx.fill();
+    ctx.fillStyle = 'rgba(230,240,255,.85)';
+    for (let i = 0; i < 14; i++) { const x = W*.04 + (i/13)*W*.92, r = u*(.3 + ((i*37) % 5)/10); if (Math.abs(x - W/2) < raftW/2 + r) continue; ctx.beginPath(); ctx.arc(x, waterY + Math.sin(t*2 + i)*3, r, 0, 6.283); ctx.fill(); }
+    // raft (sponge)
+    ctx.fillStyle = '#ffe600'; R.rr(W/2 - raftW/2, raftY, raftW, u*.7, 12); ctx.fill();
+    ctx.fillStyle = '#f0b400'; for (let i = 0; i < 9; i++) { ctx.beginPath(); ctx.arc(W/2 - raftW/2 + raftW*(i + .5)/9, raftY + u*(.25 + (i % 2)*.25), u*.07, 0, 6.283); ctx.fill(); }
+    // toys
+    if (cool > 0) { cool -= dt; if (cool <= 0 && R.state === 'play') newNext(); }
+    for (let i = toys.length - 1; i >= 0; i--) {
+      const b = toys[i];
+      if (b.position.y > waterY + u*.6 || b.position.x < -100 || b.position.x > W + 100) {
+        M.Composite.remove(engine.world, b); toys.splice(i, 1);
+        R.noise(.3, {f: 700, q: .7, vol: .5}); R.splat(clamp(b.position.x, 20, W - 20), waterY, '#bfe9ff', 14, 8);
+        R.float(clamp(b.position.x, 60, W - 60), waterY - 40, 'Splash!', {size: 26});
+        continue;
+      }
+      drawToy(b, b.position.x, b.position.y, b.angle);
+    }
+    // tub front
+    ctx.fillStyle = '#1c0f52'; R.rr(0, waterY + u*.5, W, H - waterY, 30); ctx.fill(); R.glow('#00e5ff', 14); ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(10, waterY + u*.5 + 4); ctx.lineTo(W - 10, waterY + u*.5 + 4); ctx.stroke(); R.noGlow();
+    
+    // rising bubbles
+    if (Math.random() < dt*3) bubbles.push({x: rand(W*.05, W*.95), y: waterY, r: rand(4, 12), vy: rand(30, 70), ph: rand(0, 6)});
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+      const b = bubbles[i]; b.y -= b.vy*dt;
+      if (b.y < -20) { bubbles.splice(i, 1); continue; }
+      ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(b.x + Math.sin(R.time*2 + b.ph)*8, b.y, b.r, 0, 6.283); ctx.fill(); ctx.stroke();
+    }
+    if (R.state !== 'play') return;
+    // the dropper
+    const hx = W/2 + Math.sin(R.time*cfg.swing)*raftW*cfg.range;
+    ctx.strokeStyle = '#8a93b5'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(0, hookY - u*.3); ctx.lineTo(W, hookY - u*.3); ctx.stroke();
+    ctx.fillStyle = '#3d6bff'; R.rr(hx - u*.5, hookY - u*.55, u, u*.45, 10); ctx.fill();
+    ctx.strokeStyle = '#4a5680'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(hx, hookY - u*.1); ctx.lineTo(hx, hookY + u*.3); ctx.stroke();
+    if (next) { ctx.globalAlpha = .95; drawToy(next.body, hx, hookY + u*.9, 0); ctx.globalAlpha = 1; }
+    // tower check
+    const h = towerHeight();
+    const n = toys.filter(b => Math.abs(b.position.x - W/2) < raftW*.6 && b.position.y < raftY + u).length;
+    R.hud(n + (n === 1 ? ' toy' : ' toys'), '', h/goalH);
+    const calm = toys.every(b => b.speed < .35);
+    if (h >= goalH - 2 && calm) {
+      still += dt;
+      if (still > 1.2) { R.win(); }
+    } else still = 0;
+    if (h > best + u*.5) { best = h; }
+  }
+});
+
+function drawToy(b, x, y, a) {
+  const k = b.kind, c = b.c;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+  ctx.lineJoin = 'round';
+  const INK = R.INK;
+  switch (k) {
+    case 'sponge':
+      ctx.fillStyle = '#ffe600'; R.rr(-u*.8, -u*.375, u*1.6, u*.75, 8); ctx.fill();
+      ctx.fillStyle = '#2bff88'; R.rr(-u*.8, -u*.375, u*1.6, u*.22, [8, 8, 0, 0]); ctx.fill();
+      ctx.fillStyle = '#f0b400'; for (const [dx, dy] of [[-.5, .1], [-.1, .2], [.3, .05], [.55, .22], [-.3, .25]]) { ctx.beginPath(); ctx.arc(dx*u, dy*u, u*.06, 0, 6.283); ctx.fill(); }
+      break;
+    case 'soap':
+      ctx.fillStyle = '#ff3bd4'; R.rr(-u*.65, -u*.3, u*1.3, u*.6, u*.22); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.4)'; R.rr(-u*.5, -u*.22, u*.6, u*.14, u*.07); ctx.fill();
+      R.text('SOAP', 0, u*.04, u*.26, '#fff', null);
+      break;
+    case 'block':
+      ctx.fillStyle = c; R.rr(-u*.45, -u*.45, u*.9, u*.9, 8); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 3; R.rr(-u*.36, -u*.36, u*.72, u*.72, 6); ctx.stroke();
+      R.text(b.letter, 0, u*.03, u*.5, '#fff', null);
+      break;
+    case 'duck':
+      ctx.fillStyle = '#ffe600'; ctx.beginPath(); ctx.ellipse(0, u*.1, u*.6, u*.32, 0, 0, 6.283); ctx.fill();
+      ctx.beginPath(); ctx.arc(u*.22, -u*.18, u*.25, 0, 6.283); ctx.fill();
+      ctx.fillStyle = '#ff8a1f'; ctx.beginPath(); ctx.moveTo(u*.42, -u*.2); ctx.lineTo(u*.62, -u*.14); ctx.lineTo(u*.42, -u*.07); ctx.fill();
+      ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(u*.28, -u*.24, u*.05, 0, 6.283); ctx.fill();
+      ctx.fillStyle = '#f0b400'; ctx.beginPath(); ctx.ellipse(-u*.1, u*.08, u*.25, u*.12, -.3, 0, 6.283); ctx.fill();
+      break;
+    case 'bottle':
+      ctx.fillStyle = c; R.rr(-u*.3, -u*.65, u*.6, u*1.3, u*.1); ctx.fill();
+      ctx.fillStyle = '#fff'; R.rr(-u*.22, -u*.2, u*.44, u*.5, 4); ctx.fill();
+      ctx.fillStyle = INK; R.rr(-u*.15, -u*.65, u*.3, u*.18, 3); ctx.fill();
+      ctx.fillStyle = c; ctx.beginPath(); ctx.arc(0, u*.05, u*.09, 0, 6.283); ctx.fill();
+      break;
+    case 'ball':
+      R.ball(0, 0, u*.45, c);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, u*.45, -.8, .8); ctx.stroke(); ctx.beginPath(); ctx.arc(0, 0, u*.45, 2.34, 3.94); ctx.stroke();
+      break;
+    case 'boat':
+      ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(-u*.85, -u*.3); ctx.lineTo(u*.85, -u*.3); ctx.lineTo(u*.55, u*.32); ctx.lineTo(-u*.55, u*.32); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.fillRect(-u*.75, -u*.2, u*1.5, u*.1);
+      ctx.fillStyle = INK; for (const dx of [-.35, 0, .35]) { ctx.beginPath(); ctx.arc(dx*u, u*.05, u*.07, 0, 6.283); ctx.fill(); }
+      break;
+  }
+  ctx.restore();
+}
+}
+</script>
+</body>
+</html>

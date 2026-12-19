@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Money Market</title>
+<meta name="claude:search" content="A pretend toy store money game for kids: tap pennies, nickels, dimes, quarters and dollar bills to pay the exact price, or give the right change on the hard level.">
+<link href="../fonts/fonts.css" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+</head>
+<body>
+<div class="acts" id="acts" hidden>
+  <button id="pay" style="--c:#2bff88;--d:#22a06f">Pay!</button>
+  <button id="undo" style="--c:#8a93b5;--d:#5e6789">Take one back</button>
+</div>
+<script src="../common.js"></script>
+<script>
+{
+const {ctx, rand, pick, clamp, $} = R;
+const COINS = {
+  1: {name: 'penny', r: .78, c: '#d08a5c', d: '#9c5a32', label: '1¢'},
+  5: {name: 'nickel', r: .9, c: '#c9d1df', d: '#8a93b5', label: '5¢'},
+  10: {name: 'dime', r: .72, c: '#dfe5ef', d: '#9aa3c0', label: '10¢'},
+  25: {name: 'quarter', r: 1, c: '#d4dbe8', d: '#8a93b5', label: '25¢'},
+  100: {name: 'dollar', bill: true, c: '#8fd18f', d: '#3e8f52', label: '$1'}
+};
+const CFG = [
+  {coins: [1, 5, 10], lo: 3, hi: 20},
+  {coins: [1, 5, 10, 25], lo: 15, hi: 99},
+  {coins: [1, 5, 10, 25, 100], change: true}
+];
+const TOYS = ['ball', 'teddy', 'car', 'kite', 'yoyo', 'rocket', 'duck', 'crayons'];
+const GOAL = 8;
+let lv = 0, cfg = CFG[0], item = null, tray = [], btns = [], mood = 0, msg = '', msgT = 0, sold = null, cu;
+
+const money = c => c < 100 && !cfg.change ? c + '¢' : '$' + (c/100).toFixed(2);
+const total = () => tray.reduce((s, c) => s + c.v, 0);
+const need = () => item.change ? item.paid - item.price : item.price;
+
+function newItem() {
+  const toy = pick(TOYS.filter(t => !item || t !== item.toy));
+  if (cfg.change) {
+    const price = (1 + Math.floor(Math.random()*4))*100 + pick([0, 5, 10, 15, 25, 30, 40, 50, 60, 75, 80, 90, 95]) - (Math.random() < .3 ? pick([1, 2, 3]) : 0);
+    item = {toy, price, paid: 500, change: true};
+  } else item = {toy, price: Math.floor(rand(cfg.lo, cfg.hi + 1))};
+  tray = []; mood = 0; sold = null;
+}
+function layout() {
+  const {W, H} = R, n = cfg.coins.length;
+  cu = clamp(Math.min(W/(n*2.6), H*.05), 22, 42);
+  const ah = $('acts').offsetHeight || 60;
+  const y = H - ah - 34 - cu*1.1;
+  btns = cfg.coins.map((v, i) => ({v, x: W/2 + (i - (n - 1)/2)*cu*2.5, y}));
+}
+function say(m) { msg = m; msgT = 2.6; }
+
+function pay() {
+  if (!item || sold || R.state !== 'play') return;
+  const t = total(), n = need();
+  if (t === n) {
+    sold = {t: 0}; mood = 1;
+    R.tones([1319, 1568], .08, .15, .3, 'square'); R.noise(.25, {f: 5000, q: 2, vol: .3, delay: .15});
+    say(item.change ? 'Right change! Thank you!' : 'Thank you! Enjoy your toy!');
+    R.burst(R.W/2, R.H*.3, null, 40, 1.2, .9);
+    const last = R.count + 1 >= R.goal;
+    R.add(1);
+    if (!last) setTimeout(() => { if (R.state === 'play') newItem(); }, 1800);
+  } else if (t > n) { mood = -1; R.sfx.boing(); say('That is too much. Take some back!'); }
+  else { mood = -1; R.sfx.oops(); say(lv < 2 ? 'You need ' + money(n - t) + ' more.' : 'Not enough yet. Keep counting!'); }
+}
+$('pay').onclick = () => { R.audio(); pay(); };
+$('undo').onclick = () => { R.audio(); if (tray.length && !sold) { tray.pop(); R.tone(500, .1, {to: 300, type: 'sine', vol: .2}); mood = 0; } };
+
+R.game({
+  key: 'money', title: 'Money Market', sub: 'Welcome to the toy store! Tap coins to pay the exact price.',
+  levels: ['Pennies to dimes', 'With quarters', 'Make change'],
+  goal: () => GOAL,
+  winText: () => GOAL + ' toys sold. Best shopkeeper ever!',
+  winBanner: 'Cha-ching!',
+  art: '<svg viewBox="0 0 150 120"><rect x="10" y="20" width="130" height="70" rx="14" fill="#fff" stroke="#150a36" stroke-width="3"/><path d="M10 34 H140" stroke="#ff2d75" stroke-width="14"/><circle cx="45" cy="64" r="16" fill="#00e5ff"/><rect x="80" y="52" width="46" height="26" rx="8" fill="#ffe600"/><text x="103" y="71" text-anchor="middle" font-family="Chakra Petch,sans-serif" font-weight="700" font-size="16" fill="#150a36">15¢</text><circle cx="40" cy="104" r="11" fill="#d08a5c"/><circle cx="68" cy="104" r="13" fill="#c9d1df"/><circle cx="96" cy="104" r="10" fill="#dfe5ef"/><circle cx="122" cy="104" r="14" fill="#d4dbe8"/></svg>',
+  resize: layout,
+  onMenu() { $('acts').hidden = true; },
+  start(l) {
+    lv = l; cfg = CFG[l]; item = null; newItem();
+    $('acts').hidden = false; layout(); requestAnimationFrame(layout);
+    say(cfg.change ? 'Give the right change!' : 'Pay the exact price!');
+  },
+  down(x, y) {
+    if (sold) return;
+    for (const b of btns) {
+      const coin = COINS[b.v];
+      const hit = coin.bill ? Math.abs(x - b.x) < cu*1.4 && Math.abs(y - b.y) < cu*.9 : Math.hypot(x - b.x, y - b.y) < cu*1.15;
+      if (hit) {
+        const {W, H} = R, n = tray.length;
+        tray.push({v: b.v, x: b.x, y: b.y, tx: W/2 - cu*4 + (n % 8)*cu*1.15 + rand(-4, 4), ty: H*.53 + Math.floor(n/8)*cu*1.1 + rand(-4, 4)});
+        coin.bill ? R.noise(.15, {f: 2500, q: .5, vol: .4}) : R.tone(1800 + b.v*10, .08, {type: 'sine', vol: .18});
+        if (coin.bill) {} else R.tone(2600, .05, {type: 'sine', vol: .08, delay: .03});
+        mood = 0; return;
+      }
+    }
+    for (let i = tray.length - 1; i >= 0; i--) {
+      const c = tray[i];
+      if (Math.hypot(x - c.x, y - c.y) < cu) { tray.splice(i, 1); R.tone(500, .1, {to: 300, type: 'sine', vol: .2}); return; }
+    }
+  },
+  frame(dt, t) {
+    const {W, H, S} = R;
+    // shop wall
+    ctx.fillStyle = '#120830'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#170b3d'; for (let x = 0; x < W; x += 60) ctx.fillRect(x, 0, 30, H*.45);
+    // awning
+    const aw = Math.max(80, H*.11);
+    for (let i = 0; i*50 < W + 50; i++) { ctx.fillStyle = i % 2 ? '#2a0f55' : '#ff3bd4'; ctx.fillRect(i*50, 0, 50, aw); ctx.beginPath(); ctx.arc(i*50 + 25, aw, 25, 0, Math.PI); ctx.fill(); }
+    // counter
+    ctx.fillStyle = '#1d0d4a'; ctx.fillRect(0, H*.45, W, H);
+    R.glow('#00e5ff', 14); ctx.fillStyle = '#00e5ff'; ctx.fillRect(0, H*.45, W, 4); R.noGlow();
+    R.glow('#ffe600', 18); R.text('TOY SHOP', W*.5, aw + 34, clamp(S*.05, 18, 30), '#fff7a8', null); R.noGlow();
+    if (R.state !== 'play' && R.state !== 'won') return;
+    if (!item) return;
+    if (!btns.length) layout();
+    // item card
+    const cy = Math.max(aw + 40 + S*.12, H*.27), cs = clamp(S*.13, 50, 100);
+    const bob = sold ? -Math.min(1, sold.t*2)*H*.05 : Math.sin(t*2)*4;
+    if (sold) sold.t += dt;
+    ctx.save(); ctx.translate(W/2 - cs*.9, cy + bob); ctx.globalAlpha = sold ? clamp(1 - (sold.t - .9)*1.5, 0, 1) : 1; drawToy(item.toy, cs, t); ctx.restore();
+    // price tag
+    ctx.save(); ctx.translate(W/2 + cs*.9, cy); ctx.rotate(.08);
+    const tw = cs*1.6, th = cs*(item.change ? 1.15 : .8);
+    ctx.fillStyle = '#ffe600'; R.rr(-tw/2, -th/2, tw, th, 14); ctx.fill();
+    ctx.fillStyle = '#120830'; ctx.beginPath(); ctx.arc(-tw/2 + 14, -th/2 + 14, 6, 0, 6.283); ctx.fill();
+    ctx.font = '700 ' + cs*.42 + 'px ' + R.FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = R.INK;
+    ctx.fillText(money(item.price), 0, item.change ? -th*.18 : 2);
+    if (item.change) { ctx.font = '600 ' + cs*.22 + 'px ' + R.FONT; ctx.fillText('paid ' + money(item.paid), 0, th*.25); }
+    ctx.restore();
+    // tray
+    const tyTop = H*.53 - cu*1.2, trH = Math.max(cu*3.6, H*.17);
+    ctx.fillStyle = 'rgba(255,255,255,.06)'; R.rr(W/2 - cu*5, tyTop, cu*10, trH, 16); ctx.fill();
+    ctx.strokeStyle = mood > 0 ? '#2bff88' : mood < 0 ? '#ff8a1f' : 'rgba(0,229,255,.8)'; ctx.lineWidth = 3; ctx.stroke();
+    if (!tray.length && msgT <= 0) R.text(item.change ? 'Put the change here' : 'Tap coins to pay', W/2, tyTop + trH*.45, clamp(cu*.6, 15, 22), '#9a86d8', null);
+    for (const c of tray) { c.x += (c.tx - c.x)*Math.min(1, dt*14); c.y += (c.ty - c.y)*Math.min(1, dt*14); drawCoin(c.v, c.x, c.y, cu*.85); }
+    R.text((item.change ? 'Change: ' : 'You paid: ') + money(total()), W/2, tyTop + trH + 22, clamp(cu*.75, 18, 28), '#fff', R.INK);
+    // coin buttons
+    for (const b of btns) drawCoin(b.v, b.x, b.y, cu);
+    // message
+    if (msgT > 0) {
+      msgT -= dt;
+      ctx.globalAlpha = clamp(msgT*2, 0, 1);
+      const fs = clamp(S*.04, 16, 26);
+      ctx.font = '700 ' + fs + 'px ' + R.FONT; const mw = ctx.measureText(msg).width + 36;
+      ctx.fillStyle = mood < 0 ? '#ff8a1f' : mood > 0 ? '#2bff88' : '#3d6bff'; R.rr(W/2 - mw/2, tyTop + trH/2 - fs, mw, fs*2, fs); ctx.fill();
+      R.text(msg, W/2, tyTop + trH/2 + 1, fs, '#fff', null);
+      ctx.globalAlpha = 1;
+    }
+  }
+});
+
+function drawCoin(v, x, y, u) {
+  const c = COINS[v];
+  if (c.bill) {
+    ctx.fillStyle = c.d; R.rr(x - u*1.35, y - u*.7 + 3, u*2.7, u*1.4, 6); ctx.fill();
+    ctx.fillStyle = c.c; R.rr(x - u*1.35, y - u*.7, u*2.7, u*1.4, 6); ctx.fill();
+    ctx.strokeStyle = '#3e8f52'; ctx.lineWidth = 2; R.rr(x - u*1.2, y - u*.56, u*2.4, u*1.12, 4); ctx.stroke();
+    ctx.fillStyle = '#b8e6b8'; ctx.beginPath(); ctx.ellipse(x, y, u*.4, u*.45, 0, 0, 6.283); ctx.fill();
+    R.text('$1', x, y + 1, u*.55, '#2a6b3a', null);
+    return;
+  }
+  const r = u*c.r;
+  ctx.fillStyle = c.d; ctx.beginPath(); ctx.arc(x, y + 3, r, 0, 6.283); ctx.fill();
+  const g = ctx.createRadialGradient(x - r*.35, y - r*.35, r*.1, x, y, r);
+  g.addColorStop(0, '#fff'); g.addColorStop(.35, c.c); g.addColorStop(1, c.d);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
+  ctx.strokeStyle = c.d; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, r*.82, 0, 6.283); ctx.stroke();
+  R.text(c.label, x, y + 1, r*(c.label.length > 2 ? .62 : .75), v === 1 ? '#fff' : R.INK, null);
+}
+
+function drawToy(k, u, t) {
+  const INK = R.INK;
+  switch (k) {
+    case 'ball': R.ball(0, 0, u*.7, '#00e5ff'); ctx.strokeStyle = '#fff'; ctx.lineWidth = u*.1; ctx.beginPath(); ctx.arc(0, 0, u*.7, -.6, .6); ctx.stroke(); ctx.beginPath(); ctx.arc(0, 0, u*.7, 2.5, 3.8); ctx.stroke(); break;
+    case 'teddy':
+      for (const sx of [-1, 1]) R.ball(sx*u*.42, -u*.55, u*.2, '#c98b55');
+      R.ball(0, u*.35, u*.5, '#c98b55'); R.ball(0, -u*.25, u*.45, '#d9a066');
+      ctx.fillStyle = '#f4d7b0'; ctx.beginPath(); ctx.ellipse(0, -u*.12, u*.2, u*.15, 0, 0, 6.283); ctx.fill();
+      ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(-u*.15, -u*.32, u*.05, 0, 6.283); ctx.arc(u*.15, -u*.32, u*.05, 0, 6.283); ctx.fill(); ctx.beginPath(); ctx.arc(0, -u*.16, u*.06, 0, 6.283); ctx.fill();
+      ctx.fillStyle = '#ff2d75'; ctx.beginPath(); ctx.moveTo(0, u*.08); ctx.lineTo(-u*.2, -u*.02); ctx.lineTo(-u*.2, u*.18); ctx.closePath(); ctx.moveTo(0, u*.08); ctx.lineTo(u*.2, -u*.02); ctx.lineTo(u*.2, u*.18); ctx.closePath(); ctx.fill();
+      break;
+    case 'car':
+      ctx.fillStyle = '#ff2d75'; R.rr(-u*.8, -u*.1, u*1.6, u*.45, u*.15); ctx.fill(); R.rr(-u*.45, -u*.45, u*.85, u*.45, u*.15); ctx.fill();
+      ctx.fillStyle = '#cdeefc'; R.rr(-u*.35, -u*.37, u*.3, u*.28, 4); ctx.fill(); R.rr(u*.02, -u*.37, u*.3, u*.28, 4); ctx.fill();
+      for (const sx of [-.45, .45]) { ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(sx*u, u*.38, u*.18, 0, 6.283); ctx.fill(); ctx.fillStyle = '#c9d1df'; ctx.beginPath(); ctx.arc(sx*u, u*.38, u*.07, 0, 6.283); ctx.fill(); }
+      ctx.fillStyle = '#ffe600'; ctx.beginPath(); ctx.arc(u*.75, u*.05, u*.06, 0, 6.283); ctx.fill();
+      break;
+    case 'kite':
+      ctx.save(); ctx.rotate(Math.sin(t*2)*.1);
+      ctx.fillStyle = '#a24bff'; ctx.beginPath(); ctx.moveTo(0, -u*.8); ctx.lineTo(u*.5, -u*.1); ctx.lineTo(0, u*.6); ctx.lineTo(-u*.5, -u*.1); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ff3bd4'; ctx.beginPath(); ctx.moveTo(0, -u*.8); ctx.lineTo(u*.5, -u*.1); ctx.lineTo(0, -u*.1); ctx.closePath(); ctx.fill(); ctx.beginPath(); ctx.moveTo(0, u*.6); ctx.lineTo(-u*.5, -u*.1); ctx.lineTo(0, -u*.1); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, u*.6); ctx.bezierCurveTo(u*.2, u*.8, -u*.2, u*.9, u*.1, u*1.1); ctx.stroke();
+      for (const [dx, dy, c] of [[.12, .78, '#ffe600'], [-.08, .95, '#2bff88']]) { ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(dx*u, dy*u, u*.08, u*.04, .5, 0, 6.283); ctx.fill(); }
+      ctx.restore(); break;
+    case 'yoyo':
+      ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, -u*.9); ctx.lineTo(0, -u*.1 + Math.sin(t*3)*u*.1); ctx.stroke();
+      R.ball(0, Math.sin(t*3)*u*.1, u*.55, '#2bff88'); ctx.fillStyle = '#22a06f'; ctx.beginPath(); ctx.arc(0, Math.sin(t*3)*u*.1, u*.2, 0, 6.283); ctx.fill();
+      break;
+    case 'rocket':
+      ctx.fillStyle = '#ff2d75'; for (const sx of [-1, 1]) { ctx.beginPath(); ctx.moveTo(sx*u*.25, u*.1); ctx.lineTo(sx*u*.55, u*.6); ctx.lineTo(sx*u*.2, u*.5); ctx.fill(); }
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(0, -u*.85); ctx.bezierCurveTo(u*.4, -u*.5, u*.35, u*.3, u*.25, u*.55); ctx.lineTo(-u*.25, u*.55); ctx.bezierCurveTo(-u*.35, u*.3, -u*.4, -u*.5, 0, -u*.85); ctx.fill();
+      ctx.strokeStyle = '#c9d1df'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#00e5ff'; ctx.beginPath(); ctx.arc(0, -u*.15, u*.16, 0, 6.283); ctx.fill();
+      ctx.fillStyle = '#ffe600'; ctx.beginPath(); ctx.moveTo(-u*.15, u*.55); ctx.quadraticCurveTo(0, u*(.85 + Math.random()*.15), u*.15, u*.55); ctx.fill();
+      break;
+    case 'duck':
+      R.ball(u*.05, u*.2, u*.55, '#ffe600'); R.ball(-u*.3, -u*.35, u*.32, '#ffe600');
+      ctx.fillStyle = '#ff8a1f'; ctx.beginPath(); ctx.moveTo(-u*.6, -u*.35); ctx.lineTo(-u*.85, -u*.27); ctx.lineTo(-u*.6, -u*.2); ctx.fill();
+      ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(-u*.38, -u*.42, u*.06, 0, 6.283); ctx.fill();
+      break;
+    case 'crayons':
+      ['#ff2d75', '#ffe600', '#2bff88', '#00e5ff', '#a24bff'].forEach((c, i) => {
+        const x = (i - 2)*u*.28;
+        ctx.fillStyle = c; ctx.fillRect(x - u*.1, -u*.45, u*.2, u*.9);
+        ctx.beginPath(); ctx.moveTo(x - u*.1, -u*.45); ctx.lineTo(x, -u*.7); ctx.lineTo(x + u*.1, -u*.45); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fillRect(x - u*.1, -u*.1, u*.2, u*.12);
+      });
+      ctx.fillStyle = '#3d6bff'; R.rr(-u*.75, u*.1, u*1.5, u*.55, 8); ctx.fill();
+      break;
+  }
+}
+}
+</script>
+</body>
+</html>
