@@ -1,11 +1,12 @@
 // Calvin's Arcade offline cache. Rebuilt by mksw.py: the version changes whenever any file does.
-const CACHE = 'calvin-arcade-7988cc5f6c';
+const CACHE = 'calvin-arcade-d31e17f67b';
 const FILES = [
  "./",
  "assets/calvin-face.png",
  "calvin3d.js",
  "common.css",
  "common.js",
+ "duel.js",
  "fonts/ChakraPetch-500-latin-ext.woff2",
  "fonts/ChakraPetch-500-latin.woff2",
  "fonts/ChakraPetch-600-latin-ext.woff2",
@@ -22,6 +23,7 @@ const FILES = [
  "games/basketball.html",
  "games/bike.html",
  "games/bubble.html",
+ "games/connect4.html",
  "games/dino.html",
  "games/frog.html",
  "games/match.html",
@@ -31,6 +33,7 @@ const FILES = [
  "games/rocket.html",
  "games/sneeze.html",
  "games/swing.html",
+ "games/tictactoe.html",
  "games/tower.html",
  "games/veggie.html",
  "games/wordtrain.html",

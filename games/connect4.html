@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Connect Four</title>
+<meta name="claude:search" content="Neon connect four for kids: drop star discs to get four in a row against a robot on easy, medium or hard, or pass and play with a friend.">
+<link href="../fonts/fonts.css" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+</head>
+<body>
+<script src="../common.js"></script>
+<script src="../duel.js"></script>
+<script>
+{
+const {ctx, clamp} = R;
+const COLS = 7, ROWS = 6, YEL = '#ffe600', PNK = '#ff2d95';
+const LINES = [];
+for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) for (const [dc, dr] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+  const ec = c + dc*3, er = r + dr*3;
+  if (ec < COLS && er >= 0 && er < ROWS) LINES.push([0, 1, 2, 3].map(k => (r + dr*k)*COLS + c + dc*k));
+}
+let box = {x: 0, y: 0, s: 1}, fall = null, hoverCol = 3;
+
+// the box is 7 cells square: the top row is where the next disc waits, the board fills the rest
+const center = i => { const u = box.s/7; return [box.x + (i % COLS + .5)*u, box.y + (Math.floor(i/COLS) + 1.5)*u]; };
+const landing = (b, c) => { for (let r = ROWS - 1; r >= 0; r--) if (b[r*COLS + c] == null) return r*COLS + c; return null; };
+
+function disc(side, x, y, r) {
+  R.ball(x, y, r, side ? PNK : YEL);
+  ctx.strokeStyle = side ? '#8a0f4f' : '#a87400'; ctx.lineWidth = r*.09;
+  ctx.beginPath(); ctx.arc(x, y, r*.74, 0, 6.283); ctx.stroke();
+  ctx.fillStyle = side ? '#8a0f4f' : '#a87400';
+  if (side) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x - r*.36, y - r*.28, r*.72, r*.56, r*.14) : ctx.rect(x - r*.36, y - r*.28, r*.72, r*.56); ctx.fill();
+    ctx.fillStyle = '#ffd0e6'; for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(x + s*r*.16, y, r*.09, 0, 6.283); ctx.fill(); } }
+  else { R.star(x, y, r*.52); ctx.fill(); }
+}
+
+Duel.game({
+  key: 'connect4', title: 'Connect Four', sub: 'Drop your stars. Get four in a row!',
+  levels: ['Sleepy robot', 'Clever robot', 'Super robot'], wins: [2, 2, 2],
+  winText: lv => ['You beat the sleepy robot!', 'You outsmarted the clever robot!', 'You beat the SUPER robot! Wow!'][lv],
+  skills: [
+    {win: .5, block: .35, depth: 0, slip: 1},
+    {win: .8, block: .6, depth: 1, slip: .55},
+    {win: 1, block: 1, depth: 4, slip: .12}
+  ],
+  art: '<svg viewBox="0 0 150 120"><rect x="17" y="10" width="116" height="100" rx="12" fill="#2a3bd6" stroke="#00e5ff" stroke-width="4"/>' +
+    [0, 1, 2].map(r => [0, 1, 2, 3].map(c => '<circle cx="' + (36 + c*26) + '" cy="' + (32 + r*28) + '" r="10.5" fill="' + (c === 2 - r || (r === 2 && c === 3) ? '#ff2d95' : r === 2 || (r === 1 && c > 1) || (r === 0 && c === 3) ? '#ffe600' : '#0b0624') + '"/>').join('')).join('') + '</svg>',
+  lines: LINES, size: COLS*ROWS, colors: [YEL, PNK], center,
+  // middle columns first: they are the strongest, which speeds up the robot's search
+  moves: b => [3, 2, 4, 1, 5, 0, 6].map(c => landing(b, c)).filter(m => m != null),
+  reset() { fall = null; },
+  cell(x, y, S) {
+    const c = Math.floor((x - box.x)/box.s*COLS);
+    if (c < 0 || c >= COLS || y < box.y - 20 || y > box.y + box.s + 20) return undefined;
+    return landing(S.b, c);
+  },
+  keyCell: (n, S) => n > COLS ? undefined : landing(S.b, n - 1),
+  placed(i, side) { fall = {i, y: box.y + box.s/14, v: 0, hits: 0}; R.tone(side ? 300 : 500, .25, {to: side ? 180 : 300, type: 'sine', vol: .2}); },
+  piece: disc,
+  draw(S, dt, t, mine) {
+    box = S.box;
+    const {x, y, s} = box, u = s/7, r = u*.41;
+    // next disc waiting on top
+    if (S.over == null) {
+      if (mine && R.px != null) hoverCol = clamp(Math.floor((R.px - x)/u), 0, COLS - 1);
+      const hx = mine ? x + (hoverCol + .5)*u : x + s/2 + Math.sin(t*3)*u*2;
+      if (!fall) disc(S.turn, hx, y + u*.5 + Math.sin(t*5)*u*.05, r);
+    }
+    ctx.fillStyle = 'rgba(11,6,36,.85)'; R.rr(x, y + u, s, u*6, u*.3); ctx.fill();
+    if (fall) {
+      const [, ty] = center(fall.i);
+      fall.v += s*4.2*dt; fall.y += fall.v*dt;
+      if (fall.y >= ty) {
+        fall.y = ty;
+        R.tone(150, .1, {to: 80, type: 'sine', vol: fall.hits ? .12 : .35});
+        if (fall.hits++ > 1 || fall.v < s*.25) fall = null; else fall.v *= -.28;
+      }
+    }
+    const won = S.line && !(S.cheer > 0) ? S.line : null;
+    S.b.forEach((v, i) => {
+      if (v == null) return;
+      const [cx, cy] = center(i);
+      ctx.globalAlpha = won && !won.includes(i) ? .35 : 1;
+      disc(v, cx, fall && fall.i === i ? fall.y : cy, r*1.04);
+    });
+    ctx.globalAlpha = 1;
+    // the board goes over the discs, with holes punched through it
+    const g = ctx.createLinearGradient(0, y + u, 0, y + s);
+    g.addColorStop(0, '#3d6bff'); g.addColorStop(1, '#3a1fc0');
+    ctx.fillStyle = g; R.rr(x, y + u, s, u*6, u*.3);
+    for (let i = 0; i < COLS*ROWS; i++) { const [cx, cy] = center(i); ctx.moveTo(cx + r, cy); ctx.arc(cx, cy, r, 0, 6.283); }
+    ctx.fill('evenodd');
+    ctx.strokeStyle = 'rgba(10,4,50,.55)'; ctx.lineWidth = u*.05;
+    ctx.beginPath(); for (let i = 0; i < COLS*ROWS; i++) { const [cx, cy] = center(i); ctx.moveTo(cx + r, cy); ctx.arc(cx, cy, r, 0, 6.283); } ctx.stroke();
+    R.glow('#00e5ff', 16); ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 3; R.rr(x, y + u, s, u*6, u*.3); ctx.stroke(); R.noGlow();
+    if (won) for (const i of won) {
+      const [cx, cy] = center(i);
+      R.glow('#fff', 18); ctx.strokeStyle = '#fff'; ctx.lineWidth = u*(.07 + .03*Math.sin(t*9)); ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.283); ctx.stroke(); R.noGlow();
+    }
+  }
+});
+}
+</script>
+</body>
+</html>

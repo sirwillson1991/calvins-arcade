@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Tic-Tac-Toe</title>
+<meta name="claude:search" content="Neon tic-tac-toe for kids: play X against a robot on easy, medium or hard, or pass and play with a friend.">
+<link href="../fonts/fonts.css" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+</head>
+<body>
+<script src="../common.js"></script>
+<script src="../duel.js"></script>
+<script>
+{
+const {ctx} = R;
+const X = '#00e5ff', O = '#ff3bd4';
+const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+let box = {x: 0, y: 0, s: 1}, grow = [];
+
+const center = i => [box.x + (i % 3 + .5)*box.s/3, box.y + (Math.floor(i/3) + .5)*box.s/3];
+// k = how much of the mark has been drawn so far, 0 to 1
+function mark(side, x, y, r, k = 1) {
+  const c = side ? O : X;
+  ctx.lineCap = 'round';
+  const path = () => {
+    ctx.beginPath();
+    if (side) ctx.arc(x, y, r, -Math.PI/2, -Math.PI/2 + 6.283*k);
+    else {
+      const a = Math.min(1, k*2), b = Math.max(0, k*2 - 1);
+      ctx.moveTo(x - r, y - r); ctx.lineTo(x - r + 2*r*a, y - r + 2*r*a);
+      if (b) { ctx.moveTo(x + r, y - r); ctx.lineTo(x + r - 2*r*b, y - r + 2*r*b); }
+    }
+    ctx.stroke();
+  };
+  R.glow(c, r*.5); ctx.strokeStyle = c; ctx.lineWidth = r*.42; path(); R.noGlow();
+  ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = r*.12; path();
+}
+
+Duel.game({
+  key: 'ttt', title: 'Tic-Tac-Toe', sub: 'Get three in a row before the robot does!',
+  levels: ['Sleepy robot', 'Clever robot', 'Super robot'], wins: [3, 3, 3],
+  winText: lv => ['You beat the sleepy robot!', 'You outsmarted the clever robot!', 'You beat the SUPER robot! Wow!'][lv],
+  skills: [
+    {win: .4, block: .25, depth: 0, slip: 1},
+    {win: .8, block: .65, depth: 2, slip: .7},
+    {win: 1, block: 1, depth: 9, slip: .5}
+  ],
+  art: '<svg viewBox="0 0 150 120" fill="none" stroke-linecap="round"><path d="M57 12V108M93 12V108M25 42H125M25 78H125" stroke="#a24bff" stroke-width="5"/><path d="M32 16l16 16m0-16l-16 16M67 52l16 16m0-16l-16 16M102 88l16 16m0-16l-16 16" stroke="#00e5ff" stroke-width="7"/><circle cx="110" cy="24" r="9" stroke="#ff3bd4" stroke-width="7"/><circle cx="40" cy="60" r="9" stroke="#ff3bd4" stroke-width="7"/></svg>',
+  lines: LINES, size: 9, colors: [X, O], center,
+  moves: b => b.flatMap((v, i) => v == null ? [i] : []),
+  reset() { grow = Array(9).fill(0); },
+  // undefined = tapped outside the board, so nothing happens
+  cell(x, y) {
+    const c = Math.floor((x - box.x)/box.s*3), r = Math.floor((y - box.y)/box.s*3);
+    return c < 0 || c > 2 || r < 0 || r > 2 ? undefined : r*3 + c;
+  },
+  keyCell: n => n - 1,
+  placed(i, side) { const [x, y] = center(i); R.tones(side ? [330, 440] : [523, 784], .08, .2, .2); R.ring(x, y, 10, box.s*.17, side ? O : X); },
+  piece: (side, x, y, r) => mark(side, x, y, r*.75),
+  draw(S, dt, t, mine) {
+    box = S.box;
+    const {x, y, s} = box, c = s/3;
+    ctx.fillStyle = 'rgba(11,6,36,.78)'; R.rr(x, y, s, s, s*.05); ctx.fill();
+    if (mine) {
+      const pulse = .05 + .04*Math.sin(t*4);
+      S.b.forEach((v, i) => { if (v != null) return; ctx.fillStyle = 'rgba(255,255,255,' + pulse + ')'; const [cx, cy] = center(i); R.rr(cx - c*.4, cy - c*.4, c*.8, c*.8, c*.12); ctx.fill(); });
+    }
+    R.glow('#a24bff', 16); ctx.strokeStyle = '#a24bff'; ctx.lineWidth = Math.max(5, s*.016); ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (const k of [1, 2]) { ctx.moveTo(x + k*c, y + s*.04); ctx.lineTo(x + k*c, y + s*.96); ctx.moveTo(x + s*.04, y + k*c); ctx.lineTo(x + s*.96, y + k*c); }
+    ctx.stroke(); R.noGlow();
+    S.b.forEach((v, i) => {
+      if (v == null) return;
+      grow[i] = Math.min(1, grow[i] + dt*3.2);
+      const [cx, cy] = center(i), won = S.line && S.line.includes(i);
+      mark(v, cx, cy, c*.26*(won ? 1.08 + .1*Math.sin(t*9) : 1), grow[i]);
+    });
+    if (S.line && !(S.cheer > 0)) {
+      const a = center(S.line[0]), b = center(S.line[2]), ex = (b[0] - a[0])*.14, ey = (b[1] - a[1])*.14;
+      R.glow('#ffe600', 20); ctx.strokeStyle = '#ffe600'; ctx.lineWidth = s*.022;
+      ctx.beginPath(); ctx.moveTo(a[0] - ex, a[1] - ey); ctx.lineTo(b[0] + ex, b[1] + ey); ctx.stroke(); R.noGlow();
+    }
+  }
+});
+}
+</script>
+</body>
+</html>
